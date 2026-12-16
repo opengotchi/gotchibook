@@ -50,7 +50,9 @@ Write MicroPython apps for a mosaico (Espressif ESP-Mosaico — ESP32-S31, CO530
        page -= 1
    ```
 
-   Use `swipe_up` / `swipe_down`, a tap on an on-screen button, or Button 1 / Button 2 for in-app navigation.
+   Use `swipe_up` / `swipe_down` or a tap on an on-screen button for in-app navigation.
+
+   **The one exception is a game played by swiping in all four directions** (2048, snake, sliding puzzle, maze). There `swipe_left` and `swipe_right` are moves, so neither may close the game. Such a game follows "Swipe games" under "Game patterns" instead: it reads gestures through the `gesture()` wrapper shown there and exits on an on-screen ✕ button.
 
 2. **Sleep REQUIRED in every loop:** `time.sleep_ms(33)` minimum. A loop that never sleeps starves the rest of the OS and empties the small battery.
 
@@ -68,11 +70,11 @@ Write MicroPython apps for a mosaico (Espressif ESP-Mosaico — ESP32-S31, CO530
 
 9. **Never hardcode 480.** Derive from `display.WIDTH` / `display.HEIGHT` so the app also runs on other gotchiOS panels.
 
-10. **Only Buttons 1 and 2 exist, and there is no IMU.** Design input around touch + gestures. Never use tilt or shake as a control — `imu.accel()` is always `(0.0, 0.0, 0.0)` here.
+10. **Touch is the control. Buttons are only a shortcut, and there is no IMU.** Every app must be fully usable with touch alone — taps, drags and swipes. Buttons 1 and 2 are two small side buttons (AI and BOOT): offer one only as an extra shortcut for something touch already does, never as the only way to play, navigate or confirm, and never as a game's main control. Never use tilt or shake as a control — `imu.accel()` is always `(0.0, 0.0, 0.0)` here.
 
 11. **No clock chip.** Check `rtc.status() == 'synced'` before `rtc.now()`, and draw a "syncing" state until then. `rtc.now()` raises `OSError` before the first sync.
 
-12. **Never put `touch.gesture()` or `system.exit()` inside a bare `try: ... except:`.** Leaving an app is delivered as a `SystemExit` exception, and a bare `except:` swallows it — the app can then never be closed. Catch `Exception` instead.
+12. **Never put `touch.gesture()` or `system.exit()` inside a bare `try: ... except:`.** Leaving an app is delivered as a `SystemExit` exception, and a bare `except:` swallows it — the app can then never be closed. Catch `Exception` instead. The only place an app may catch `SystemExit` is the small `gesture()` wrapper shown in "Swipe games" and "Cleaning up on exit".
 
 13. **Camera and body are optional hardware.** Always check `camera.available()` / `body.available()` and draw a "not connected" state when it is `False`.
 
@@ -196,6 +198,7 @@ Gestures an app receives: `"none"`, `"press"`, `"release"`, `"swipe_up"`, `"swip
 
 - `"swipe_left"` is the app **exit** gesture (see CRITICAL RULE 1).
 - `"swipe_right"` never reaches an app — the OS closes the app on it.
+- A four-direction swipe game is the exception to both: it takes `swipe_left` and `swipe_right` as moves (see "Swipe games").
 - There is no long-press gesture. To detect a hold, time `touch.touching()` yourself with `time.ticks_ms()`.
 - A swipe is a drag of 40px or more that ends within 800ms. Anything slower or shorter ends as `"release"`.
 - Swipes wait until they are read. `"press"` and `"release"` do not — a quick tap can come and go between two reads of a slow loop, so keep interactive loops at `time.sleep_ms(33)`.
@@ -219,6 +222,8 @@ buttons.count(n)      # total presses of button n so far — never misses a shor
 ```
 
 **Button 1 is the AI button, Button 2 is the BOOT button.** `buttons.pressed(3)` and `buttons.pressed(4)` always return `False`. A number outside 1-4 raises `ValueError`.
+
+Buttons are a shortcut, not a control scheme (CRITICAL RULE 10). Wire one to an action only when a tap, drag or swipe already does the same thing, and do not build a game around them.
 
 Edge detection pattern:
 ```python
@@ -584,6 +589,15 @@ Files persist across reboots. Write only under `/littlefs/config/` (settings, sc
 
 ## Game patterns
 
+Pick the control from what the player does — always touch, never buttons:
+
+| The player... | Control |
+|---|---|
+| Steers, aims, moves a paddle or ship | Follow the finger with `touch.pos()` |
+| Fires, jumps, flaps, picks a card | Tap — `'press'` |
+| Moves one step in a direction (2048, snake, sliding puzzle, maze) | Swipes in all four directions — see "Swipe games" |
+| Holds to charge or accelerate | Time `touch.touching()` |
+
 There is no tilt on this device — steer with the finger:
 ```python
 p = touch.pos()
@@ -591,6 +605,55 @@ if p:
     player_x = p[0]                    # follow the finger
     # or: player_x += 6 if p[0] > W // 2 else -6   # left half / right half
 ```
+
+### Swipe games
+
+A game whose moves ARE swipes needs all four directions. Written the normal way it is unplayable: the first left swipe hits the `swipe_left` exit and the first right swipe makes the OS close the app. In a swipe game, and only in a swipe game, do all three of these:
+
+1. **Read gestures through the wrapper below.** The OS delivers its right-swipe close as a `SystemExit` raised inside `touch.gesture()`. Catching it there — and nowhere else — turns the right swipe back into a move.
+2. **Do not exit on `swipe_left`.** It is a move.
+3. **Draw a ✕ close button in the top-right corner on every screen** — title, play, pause and game over. It is now the only way out, so draw it last so nothing covers it, and keep the playfield out of that corner.
+
+```python
+XS = 56                          # ✕ button size
+XX = W - XS - 12                 # top-right corner
+XY = 12
+
+def gesture():
+    try:
+        return touch.gesture()
+    except SystemExit:           # the OS's right-swipe close — a move in this game
+        return 'swipe_right'
+
+def draw_close():
+    display.rrect(XX, XY, XS, XS, 14, GRAY)
+    display.line(XX + 19, XY + 19, XX + XS - 19, XY + XS - 19, WHITE)
+    display.line(XX + XS - 19, XY + 19, XX + 19, XY + XS - 19, WHITE)
+
+while True:
+    g = gesture()
+    if g == 'press':
+        p = touch.pos()
+        if p and p[0] >= XX - 8 and p[1] <= XY + XS + 8:
+            system.exit()        # called outside the wrapper, so nothing catches it
+    elif g == 'swipe_left':
+        move(-1, 0)
+    elif g == 'swipe_right':
+        move(1, 0)
+    elif g == 'swipe_up':
+        move(0, -1)
+    elif g == 'swipe_down':
+        move(0, 1)
+
+    # ... draw the game ...
+    draw_close()
+    display.flush()
+    time.sleep_ms(33)
+```
+
+- Call `system.exit()` only from the main loop, never from inside `gesture()` or any other `try`.
+- If the game leaves something running (recorder, HTTP server, body), stop it right before that `system.exit()`.
+- A game that only needs up and down, or only taps and drags, is NOT a swipe game: keep the normal `swipe_left` exit and plain `touch.gesture()`.
 
 Power-ups:
 ```python
@@ -685,8 +748,11 @@ Layout rules:
 | Hardcoding 448x368 or 280x240 coordinates | This device is **480x480** — derive from `display.WIDTH`/`HEIGHT` |
 | Tilt / shake controls with `imu` | **No IMU** — values are always zero. Use touch |
 | Using buttons 3-4 | Only **Buttons 1 and 2** are wired |
-| A feature on `swipe_right` | Never reaches the app — the OS closes the app on it |
+| A feature on `swipe_right` | Never reaches the app — the OS closes the app on it. Only a four-direction swipe game takes it over (see "Swipe games") |
 | Exit on `swipe_right` only | **Exit gesture is `swipe_left`** — always check it yourself |
+| Swipe game (2048, snake) with the normal `swipe_left` exit | Left and right swipes close it mid-game — use the `gesture()` wrapper and a ✕ button (see "Swipe games") |
+| Swipe game with no ✕ button | The player can never leave — the ✕ is the only exit there |
+| Buttons as the only way to play, navigate or confirm | Touch must do everything; a button is an optional shortcut |
 | Waiting for `long_press` | Not produced on this device — time `touch.touching()` instead |
 | `touch.gesture()` inside a bare `try/except:` | Swallows the exit — catch `Exception` instead |
 | `rtc.now()` without checking `rtc.status()` | Raises `OSError` before the first time sync |
@@ -817,7 +883,7 @@ while True:
 
 ## Example: touch counter
 
-Taps and the two buttons drive the counter. Nothing is on `swipe_right`.
+Touch does everything; the two buttons are optional shortcuts for the same actions. Nothing is on `swipe_right`.
 
 ```python
 import display, touch, buttons, time, system
@@ -843,7 +909,7 @@ def draw():
     centred(28, "Counter", display.SG24, WHITE)
     display.rrect(40, 110, W - 80, 200, 24, CARD)
     centred(110 + (200 - display.fline(display.SG72)) // 2, "%d" % count, display.SG72, GREEN)
-    centred(H - 84, "tap or button 1: +1    button 2: -1", display.P16, GRAY)
+    centred(H - 84, "tap: +1    swipe down: -1", display.P16, GRAY)
     centred(H - 52, "swipe up: reset    swipe left: exit", display.P16, GRAY)
     display.flush()
 
@@ -857,10 +923,12 @@ while True:
     changed = False
     if g == 'press':
         count += 1; changed = True
+    elif g == 'swipe_down':
+        count -= 1; changed = True
     elif g == 'swipe_up':
         count = 0; changed = True
 
-    for i in (1, 2):
+    for i in (1, 2):                    # shortcuts: button 1 = +1, button 2 = -1
         cur = buttons.pressed(i)
         if cur and not prev[i - 1]:
             count += 1 if i == 1 else -1
