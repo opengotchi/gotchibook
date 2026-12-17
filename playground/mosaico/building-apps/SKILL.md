@@ -90,11 +90,11 @@ Write MicroPython apps for a mosaico (Espressif ESP-Mosaico — ESP32-S31, CO530
 A gotchiOS app looks like the face of a small instrument: a lab meter, a field recorder, a synth. It does not look like a phone app. There are no cards, no gradients, no glow and no pill-shaped buttons. It comes down to six ideas:
 
 1. **Black panel, bone ink.** The screen is pure black (`BG`); on this AMOLED black pixels are switched off. Text and lit cells are `INK`, a warm bone white, never a blue-white. Labels are `MID`. Structure (rules, unlit cells, empty ticks) is `LOW`.
-2. **One signal colour.** `SIG` marks what is live and what to press: the action slab, the lit ticks, the state word. If nothing is live, nothing is coloured. `GOOD` and `BAD` are for status only.
+2. **One signal colour.** `SIG` marks what is live and what to press: the outline of the action key, the lit ticks, the state word. If nothing is live, nothing is coloured. `GOOD` and `BAD` are for status only.
 3. **Numbers are dot-matrix.** The number the app is about is drawn with `matrix()`: lit cells, and the ghosts of the unlit ones behind them. It is the hero of the screen.
 4. **Lines, not boxes.** The screen is divided by hairline `rule()`s and held together by the margin `M`: things sit on the left margin or against the right one. No cards, no panels, no shadows. Corners are 4px at most.
 5. **Two voices.** Small mono capitals (`label()`) for everything the instrument says about itself: names of things, units, states, hints. Space Grotesk for what the user reads: a title, a name, a sentence.
-6. **It ticks.** Progress is counted in ticks and cells, the action inverts under the finger, and a screen powers on: cells warm up, rules draw themselves across. Nothing bounces, glows or fades softly.
+6. **It ticks.** Progress is counted in ticks and cells, the action key fills under the finger, and a screen powers on: cells warm up, rules draw themselves across. Nothing bounces, glows or fades softly.
 
 ### The kit — the top of every app
 
@@ -107,7 +107,7 @@ W = display.WIDTH
 H = display.HEIGHT
 c = display.color
 F = display
-M = 24                         # the margin. Everything lines up on it
+M = 32                         # the margin and the safe area: nothing is drawn nearer to an edge than this
 
 BG   = c(0, 0, 0)              # the panel. Pure black = pixels off
 INK  = c(236, 232, 220)        # bone white: text, lit cells
@@ -135,6 +135,9 @@ def ease(t):                            # 0..1 in, 0..1 out: quick start, soft l
 def hit(p, x, y, w, h):                 # is the finger on this box (with 8px of grace)?
     return p and x - 8 <= p[0] < x + w + 8 and y - 8 <= p[1] < y + h + 8
 
+def clamp(v, lo, hi):                   # keep a moving thing inside its field
+    return max(lo, min(hi, v))
+
 def dot(x, y, r, col):                  # a smooth filled circle
     display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
 
@@ -148,11 +151,11 @@ def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in 
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 22, name, INK)
+    x = M + label(M, 30, name, INK)
     if note:
-        label(x + 12, 22, '/ ' + note)
-    rlabel(22, right, col)
-    rule(48)
+        label(x + 12, 30, '/ ' + note)
+    rlabel(30, right, col)
+    rule(56)
 
 def matrix(x, y, text, s, on=INK, off=LOW):     # dot-matrix numerals: 0-9 : . -   s = cell pitch, 6 to 18
     d = s - (1 if s < 8 else 2 if s < 12 else 3)
@@ -171,10 +174,17 @@ def mwidth(text, s):                    # how wide matrix() will draw
         n += 4 if ch in ':.' else 6
     return n * s
 
-def slab(y, text, down, note='TAP'):    # THE action: a block of signal colour. It inverts under the finger
-    display.rrect(M, y, W - 2 * M, 60, 4, INK if down else SIG)
-    display.ftext(M + 20, y + 20, text, F.SG20, BG, 30)
-    display.ftext(W - M - 20 - display.fwidth(note, F.M12, 14), y + 24, note, F.M12, BG, 14)
+def key(y, text, down, note='TAP'):     # THE action: an outlined key, 48 tall. It fills under the finger
+    if down:
+        display.rrect(M, y, W - 2 * M, 48, 4, SIG)
+    else:
+        display.rrect_line(M, y, W - 2 * M, 48, 4, SIG)
+    display.ftext(M + 18, y + 11, text, F.SG20, BG if down else SIG, 30)
+    display.ftext(W - M - 18 - display.fwidth(note, F.M12, 14), y + 16, note, F.M12, BG if down else MID, 14)
+
+def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
+    label(M, H - M - 14, left)
+    rlabel(H - M - 14, right)
 
 def box(x, y, w, h, text, down=False):  # a quieter action: an outline that fills under the finger
     if down:
@@ -214,7 +224,7 @@ def ruler(y, n, done, col=SIG):         # progress as n ticks, `done` of them li
 | Title, name, row text | `F.SG24`. `F.SG28` for one big word, `F.SG20` in a tight row | `INK`; `MID` when inactive |
 | Sentence, explanation | `F.P16` | `MID`, or `INK` |
 | Label: name of the screen, unit, state, hint, index | `label()` — `F.M12`, UPPERCASE | `MID`; `INK` for the screen's name; `SIG` for a live state |
-| The word on the slab | done by `slab()` — `F.SG20`, UPPERCASE | `BG` |
+| The word on the key | done by `key()` — `F.SG20`, UPPERCASE | `SIG` |
 
 - **`matrix()` draws only `0-9 : . -`.** Give it numbers of a fixed width with their leading zeros, as an instrument shows them: `'%02d:%02d'`, `'%03d'`, `'%04.1f'`.
 - At pitch `s` a digit is 5 cells wide with one cell between digits, and 7 cells tall: `'25:00'` at s 14 is 378 wide (`mwidth()` tells) and 98 tall.
@@ -225,22 +235,24 @@ def ruler(y, n, done, col=SIG):         # progress as n ticks, `done` of them li
 ### Layout
 
 ```
-y 22    NAME / NOTE                        STATE    strip(): labels, with a rule at y 48
-y 48    ----------------------------------------
+        <- M ->                              <- M ->
+y 30    NAME / NOTE                        STATE    strip(): labels, with a rule at y 56
+y 56    ----------------------------------------
         the hero: matrix(), centred
         what explains it: ruler(), labels, rows
-H-142   ----------------------------------------    rule()
-H-118   [ ACTION                            TAP ]   slab(): 60 tall, margin to margin
-H-36    SWIPE UP  SKIP               BACK  LEAVE    footer labels
+H-126   ----------------------------------------    rule()
+H-110   [ ACTION                            TAP ]   key(): 48 tall, an outline, margin to margin
+H-46    SWIPE UP  SKIP               BACK  LEAVE    foot(): the last line, ending M above the bottom
 ```
 
-- Everything starts at the left margin `M` or ends at the right one, `W - M`. Only the hero matrix is centred.
+- **Nothing is drawn nearer than `M` (32px) to any edge of the screen:** no text, no rule, no game piece, no spark. The glass curves away at the edges, and anything there looks cut off. Left things start at `M`, right things end at `W - M`, the top line is `strip()` and the bottom line is `foot()`.
+- Everything sits on the left margin or against the right one. Only the hero matrix is centred.
 - Zones are separated by `rule()`, with 16 or more of air on each side of it. Text never crosses a rule and nothing overlaps.
-- One `slab()` per screen: the one action. Anything else is a `box()` or a gesture named in the footer.
-- **Add the heights up before drawing.** Between the strip's rule (y 48) and the rule above the slab (H - 142) there are about 290px. A hero matrix at s 14 takes 98 of them, a ruler with its labels 50, a list row 62. Four rows and a hero do not both fit: shrink the matrix (s 10 or 12) and set it on the margin beside a title, or drop the slab and let a tap on a row do its job.
+- **The action never outweighs the hero.** The biggest and brightest thing on a screen is its number or its content, never a button. So the one action is a `key()`: an outline 48 tall that fills with colour only while the finger is on it. Anything else is a `box()` or a gesture named in the footer. Solid `SIG` is for small things only: a tick, a row's `OK` mark, a game piece.
+- **Add the heights up before drawing.** Between the strip's rule (y 56) and the rule above the key (H - 126) there are about 298px. A hero matrix at s 14 takes 98 of them, a ruler with its labels 50, a list row 62. Four rows and a hero do not both fit: shrink the matrix (s 10 or 12) and set it on the margin beside a title, or drop the key and let a tap on a row do its job.
 - A list row is 62 tall: its number as a `label()` at the margin, its name in `SG24` from x 72, its state against the right margin, and a `rule()` along its bottom.
 - Touch targets are 48 or taller and as wide as the screen allows.
-- A game has no strip: `'SCORE'` and a small matrix top-left, lives as square cells top-right, a rule at y 96, and the rest is the field.
+- A game has no strip: `'SCORE'` and a small matrix top-left, lives as square cells top-right, a rule at y 104, and under it the field: `FX0, FX1 = M, W - M` and `FY0, FY1 = 112, H - M`. **A game lives inside its field.** Whatever moves is held in with `clamp()`, and whatever reaches the field's edge is removed there, before it can cross it. A shake moves the picture by 8px at most, less than the margin.
 
 ### Parts
 
@@ -261,7 +273,7 @@ The screen redraws about 12-15 times a second at best: sending one frame to the 
 
 - **Animate by the clock, never by counting frames:** `k = ease(time.ticks_diff(now, t0) / 500)` runs 0 to 1 over half a second at any frame rate.
 - **Power on.** When a screen appears, over about half a second: the cells warm up (`matrix(..., mix(LOW, INK, int(k * 256)))`), the rules draw across (`rule(y, k)`), the ticks light in order (`int(done * k)`).
-- **Press is invert.** `slab()` and `box()` take `down = hit(touch.pos(), ...)` and flip to `INK` under the finger. Nothing shrinks and nothing has a shadow.
+- **Press fills.** `key()` and `box()` take `down = hit(touch.pos(), ...)` and fill under the finger: the key with `SIG`, a box with `INK`. Nothing shrinks and nothing has a shadow.
 - **Numbers step, positions glide.** A number changes in whole steps; one that has far to go counts through quickly: `shown += max(1, (target - shown) // 3)`. A thing that moves (a paddle to the finger, a bubble to the tilt) glides: `x += (target - x) * 0.5`.
 - **One lamp.** A live state may pulse once a second and nothing else may: `SIG if (now // 500) % 2 else mix(BG, SIG, 110)` for the state word.
 - In a game a hit throws square sparks and a miss shakes the screen.
@@ -274,7 +286,7 @@ The screen redraws about 12-15 times a second at best: sending one frame to the 
 | Ghost cells | `matrix()` always draws the unlit cells in `LOW`. Never pass `off=BG` |
 | Leading zeros and indices | `'03'`, `'007'`, `'ROUND 02'`, rows numbered `'01'` |
 | Ruler | time and progress as ticks, with `'00'` and the total labelled under its ends |
-| Invert on press | the slab turns bone white under the finger |
+| Fill on press | the key is an outline until the finger is on it, then a block of the signal colour |
 | Power-on | see Motion |
 | Ghost trail | a moving piece leaves two dimmer copies behind it, in `mix(BG, SIG, 96)` and `mix(BG, SIG, 36)` |
 | Crosshair | anything measured on two axes (a tilt, a position) sits on hairlines with a tick every 20px |
@@ -917,7 +929,8 @@ What makes a game feel alive here costs a few lines each. "Example: game" has al
 - A hit throws square **sparks**. A miss **shakes** the screen.
 - Moving pieces leave a **ghost trail**: two dimmer copies behind them, in `mix(BG, SIG, 96)` and `mix(BG, SIG, 36)`.
 - The score is a small `matrix()` with leading zeros, and lives are square cells.
-- Game over is the score as a big `matrix()`, the best as the state word, and a slab that says `AGAIN`.
+- Game over is the score as a big `matrix()`, the best as the state word, and a key that says `AGAIN`.
+- The game stays inside its field: the paddle is clamped to it, a piece is removed when it reaches the floor, sparks die at its edge.
 - Pieces are small rounded squares (`display.rrect(x, y, 16, 16, 3, col)`) and `dot()`s, in `INK` and `SIG` only, on black.
 
 Power-ups:
@@ -965,11 +978,11 @@ No sounds for moving, firing or tapping.
 Full-screen game:
 ```
 +----------------- 480 ------------------+
-| SCORE + small matrix        lives  | 96px HUD
+| SCORE + small matrix        lives  | 104px HUD
 +----------------------------------------+
 |                                        |
-|            GAME AREA                   | 384px
-|            480 x 384                   |
+|       THE FIELD, inside the margin     | 336px
+|            416 x 336                   |
 |                                        |
 +----------------------------------------+
 ```
@@ -1007,6 +1020,8 @@ Layout rules:
 | `display.circle_filled()` for dots, knobs, balls | Jagged — use `dot()` from the kit |
 | A card, a gradient, a glow, a pill button, a second colour | Not this look: bone on black, ONE signal colour, rules instead of boxes |
 | The main number drawn in a typeface | Draw it with `matrix()`, ghost cells and leading zeros included |
+| A big solid button that outshines the number | The action is `key()`: an outline, filled only while pressed |
+| Something drawn at the very edge, or leaving the screen | Nothing nearer than `M` to an edge; `clamp()` what moves, remove it at the field's edge |
 | Deleting a colour line from the kit | The helpers use them as defaults — keep all of them, delete only unused `def`s |
 | Redrawing a screen that has not changed | Draw only when something changed, or while something is moving |
 | A position that jumps to its new place | Glide it: `x += (target - x) * 0.5` |
@@ -1045,7 +1060,7 @@ W = display.WIDTH
 H = display.HEIGHT
 c = display.color
 F = display
-M = 24                         # the margin. Everything lines up on it
+M = 32                         # the margin and the safe area: nothing is drawn nearer to an edge than this
 
 BG   = c(0, 0, 0)              # the panel. Pure black = pixels off
 INK  = c(236, 232, 220)        # bone white: text, lit cells
@@ -1070,11 +1085,11 @@ def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in 
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 22, name, INK)
+    x = M + label(M, 30, name, INK)
     if note:
-        label(x + 12, 22, '/ ' + note)
-    rlabel(22, right, col)
-    rule(48)
+        label(x + 12, 30, '/ ' + note)
+    rlabel(30, right, col)
+    rule(56)
 
 def matrix(x, y, text, s, on=INK, off=LOW):     # dot-matrix numerals: 0-9 : . -   s = cell pitch, 6 to 18
     d = s - (1 if s < 8 else 2 if s < 12 else 3)
@@ -1093,6 +1108,10 @@ def mwidth(text, s):                    # how wide matrix() will draw
         n += 4 if ch in ':.' else 6
     return n * s
 
+def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
+    label(M, H - M - 14, left)
+    rlabel(H - M - 14, right)
+
 count = 0
 shown = -1
 
@@ -1107,16 +1126,15 @@ while True:
         strip('COUNTER', 'TAPS', 'READY')
         t = '%02d' % count
         matrix((W - mwidth(t, 18)) // 2, 150, t, 18)
-        rule(H - 62)
-        label(M, H - 36, 'TAP  COUNT')
-        rlabel(H - 36, 'BACK  LEAVE')
+        rule(H - 70)
+        foot('TAP  COUNT')
         display.flush()
     time.sleep_ms(33)
 ```
 
 ## Example: app screen
 
-A focus timer: the time as the hero matrix, a ruler with one tick a minute, one slab that inverts under the finger, and a screen that powers on and is then drawn only when something changed. Button 1 is a shortcut for the slab.
+A focus timer: the time as the hero matrix, a ruler with one tick a minute, one key that fills under the finger, and a screen that powers on and is then drawn only when something changed. Button 1 is a shortcut for the key.
 
 ```python
 import display, touch, buttons, audio, time, system, gc
@@ -1125,7 +1143,7 @@ W = display.WIDTH
 H = display.HEIGHT
 c = display.color
 F = display
-M = 24                         # the margin. Everything lines up on it
+M = 32                         # the margin and the safe area: nothing is drawn nearer to an edge than this
 
 BG   = c(0, 0, 0)              # the panel. Pure black = pixels off
 INK  = c(236, 232, 220)        # bone white: text, lit cells
@@ -1163,11 +1181,11 @@ def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in 
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 22, name, INK)
+    x = M + label(M, 30, name, INK)
     if note:
-        label(x + 12, 22, '/ ' + note)
-    rlabel(22, right, col)
-    rule(48)
+        label(x + 12, 30, '/ ' + note)
+    rlabel(30, right, col)
+    rule(56)
 
 def matrix(x, y, text, s, on=INK, off=LOW):     # dot-matrix numerals: 0-9 : . -   s = cell pitch, 6 to 18
     d = s - (1 if s < 8 else 2 if s < 12 else 3)
@@ -1186,10 +1204,17 @@ def mwidth(text, s):                    # how wide matrix() will draw
         n += 4 if ch in ':.' else 6
     return n * s
 
-def slab(y, text, down, note='TAP'):    # THE action: a block of signal colour. It inverts under the finger
-    display.rrect(M, y, W - 2 * M, 60, 4, INK if down else SIG)
-    display.ftext(M + 20, y + 20, text, F.SG20, BG, 30)
-    display.ftext(W - M - 20 - display.fwidth(note, F.M12, 14), y + 24, note, F.M12, BG, 14)
+def key(y, text, down, note='TAP'):     # THE action: an outlined key, 48 tall. It fills under the finger
+    if down:
+        display.rrect(M, y, W - 2 * M, 48, 4, SIG)
+    else:
+        display.rrect_line(M, y, W - 2 * M, 48, 4, SIG)
+    display.ftext(M + 18, y + 11, text, F.SG20, BG if down else SIG, 30)
+    display.ftext(W - M - 18 - display.fwidth(note, F.M12, 14), y + 16, note, F.M12, BG if down else MID, 14)
+
+def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
+    label(M, H - M - 14, left)
+    rlabel(H - M - 14, right)
 
 def ruler(y, n, done, col=SIG):         # progress as n ticks, `done` of them lit. Every fifth is tall
     step = (W - 2 * M - 3) / max(1, n - 1)
@@ -1199,7 +1224,7 @@ def ruler(y, n, done, col=SIG):         # progress as n ticks, `done` of them li
 
 FOCUS = 25 * 60
 REST = 5 * 60
-SY = H - 118                    # the slab
+KY = H - 110                    # the key
 
 resting = False
 total = FOCUS
@@ -1230,22 +1255,21 @@ def draw(down, k):
     t = '%02d:%02d' % (left // 60, left % 60)
     matrix((W - mwidth(t, 14)) // 2, 96, t, 14, mix(LOW, INK, int(k * 256)))   # the cells warm up
     mins = total // 60
-    ruler(232, mins + 1, int(((total - left + 59) // 60) * k), col)             # one tick a minute
-    label(M, 264, '00')
-    rlabel(264, '%02d MIN' % mins)
-    rule(H - 142, k)                                                            # the rule draws itself in
-    slab(SY, 'PAUSE' if running else 'START', down)
-    label(M, H - 36, 'SWIPE UP  SKIP')
-    rlabel(H - 36, 'BACK  LEAVE')
+    ruler(228, mins + 1, int(((total - left + 59) // 60) * k), col)             # one tick a minute
+    label(M, 260, '00')
+    rlabel(260, '%02d MIN' % mins)
+    rule(H - 126, k)                                                            # the rule draws itself in
+    key(KY, 'PAUSE' if running else 'START', down)
+    foot('SWIPE UP  SKIP')
     display.flush()
 
 while True:
     g = touch.gesture()
     p = touch.pos()
     now = time.ticks_ms()
-    down = bool(hit(p, M, SY, W - 2 * M, 60))
+    down = bool(hit(p, M, KY, W - 2 * M, 48))
 
-    b1 = buttons.pressed(1)             # shortcut: Button 1 does what the slab does
+    b1 = buttons.pressed(1)             # shortcut: Button 1 does what the key does
     if (g == 'press' and down) or (b1 and not prev1):
         running = not running
         tick = now
@@ -1284,7 +1308,7 @@ W = display.WIDTH
 H = display.HEIGHT
 c = display.color
 F = display
-M = 24                         # the margin. Everything lines up on it
+M = 32                         # the margin and the safe area: nothing is drawn nearer to an edge than this
 
 BG   = c(0, 0, 0)              # the panel. Pure black = pixels off
 INK  = c(236, 232, 220)        # bone white: text, lit cells
@@ -1305,6 +1329,9 @@ def mix(a, b, t):                       # blend two colours: t = 0 is a, 256 is 
     bl = ((a & 31) * (256 - t) + (b & 31) * t) >> 8
     return (r << 11) | (g << 5) | bl
 
+def clamp(v, lo, hi):                   # keep a moving thing inside its field
+    return max(lo, min(hi, v))
+
 def label(x, y, s, col=MID):            # small mono capitals. Returns the width drawn
     return display.ftext(x, y, s, F.M12, col, 14)
 
@@ -1315,11 +1342,11 @@ def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in 
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 22, name, INK)
+    x = M + label(M, 30, name, INK)
     if note:
-        label(x + 12, 22, '/ ' + note)
-    rlabel(22, right, col)
-    rule(48)
+        label(x + 12, 30, '/ ' + note)
+    rlabel(30, right, col)
+    rule(56)
 
 def matrix(x, y, text, s, on=INK, off=LOW):     # dot-matrix numerals: 0-9 : . -   s = cell pitch, 6 to 18
     d = s - (1 if s < 8 else 2 if s < 12 else 3)
@@ -1338,10 +1365,17 @@ def mwidth(text, s):                    # how wide matrix() will draw
         n += 4 if ch in ':.' else 6
     return n * s
 
-def slab(y, text, down, note='TAP'):    # THE action: a block of signal colour. It inverts under the finger
-    display.rrect(M, y, W - 2 * M, 60, 4, INK if down else SIG)
-    display.ftext(M + 20, y + 20, text, F.SG20, BG, 30)
-    display.ftext(W - M - 20 - display.fwidth(note, F.M12, 14), y + 24, note, F.M12, BG, 14)
+def key(y, text, down, note='TAP'):     # THE action: an outlined key, 48 tall. It fills under the finger
+    if down:
+        display.rrect(M, y, W - 2 * M, 48, 4, SIG)
+    else:
+        display.rrect_line(M, y, W - 2 * M, 48, 4, SIG)
+    display.ftext(M + 18, y + 11, text, F.SG20, BG if down else SIG, 30)
+    display.ftext(W - M - 18 - display.fwidth(note, F.M12, 14), y + 16, note, F.M12, BG if down else MID, 14)
+
+def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
+    label(M, H - M - 14, left)
+    rlabel(H - M - 14, right)
 
 _seed = time.ticks_us()
 def rand(n):
@@ -1356,7 +1390,10 @@ if s:
     try: best = int(s.strip())
     except Exception: pass
 
-PY = H - 44                 # the paddle's line
+# The field: the game lives inside it and nothing is drawn outside it.
+FX0, FX1 = M, W - M
+FY0, FY1 = 112, H - M
+PY = FY1 - 12               # the paddle sits on the field's floor
 px = W / 2
 drops = []                  # [x, y, speed]
 parts = []                  # sparks: [x, y, vx, vy, life]
@@ -1378,10 +1415,10 @@ while True:
         display.clear(BG)
         strip('GAME OVER', '', 'BEST %03d' % best)
         t = '%03d' % score
-        matrix((W - mwidth(t, 18)) // 2, 110, t, 18)
-        rule(H - 142)
-        slab(H - 118, 'AGAIN', bool(p))
-        rlabel(H - 36, 'BACK  LEAVE')
+        matrix((W - mwidth(t, 18)) // 2, 118, t, 18)
+        rule(H - 126)
+        key(H - 110, 'AGAIN', bool(p))
+        foot('')
         display.flush()
         if g == 'press':
             score = 0; lives = 3; drops = []; parts = []; alive = True
@@ -1390,19 +1427,19 @@ while True:
 
     # --- update ---
     if p:
-        px += (p[0] - px) * 0.5                 # follow the finger, smoothly
+        px += (clamp(p[0], FX0 + 48, FX1 - 48) - px) * 0.5     # glide to the finger, inside the field
     if fr % max(8, 26 - score // 4) == 0:
-        drops.append([M + rand(W - 2 * M - 16), 100.0, 4.0 + rand(30) / 10.0 + score * 0.05])
+        drops.append([FX0 + rand(FX1 - FX0 - 16), FY0 + 36.0, 4.0 + rand(30) / 10.0 + score * 0.05])
     for d in drops[:]:
         d[1] += d[2]
-        if d[1] > PY - 16 and abs(d[0] + 8 - px) < 56:
+        if d[1] + 16 > PY and abs(d[0] + 8 - px) < 56:
             drops.remove(d)
             score += 1
             burst(d[0] + 8, PY - 6)
-        elif d[1] > H:
+        elif d[1] + 16 >= FY1:                  # it reached the floor: gone before it can leave the field
             drops.remove(d)
             lives -= 1
-            shake = 10
+            shake = 8
             if lives <= 0:
                 alive = False
                 if score > best:
@@ -1410,18 +1447,18 @@ while True:
                     system.writefile(BEST, '%d' % best)
                 audio.tone(220, 180)            # once, on the result
     ox = oy = 0
-    if shake:                                   # a miss shakes the whole screen
+    if shake:                                   # a miss shakes the screen, by less than the margin
         ox = rand(shake * 2 + 1) - shake
         oy = rand(shake * 2 + 1) - shake
         shake -= 2
 
     # --- draw: everything is offset by (ox, oy) ---
     display.clear(BG)
-    label(M + ox, 22 + oy, 'SCORE', INK)
-    matrix(M + ox, 44 + oy, '%03d' % score, 6)
+    label(M + ox, 30 + oy, 'SCORE', INK)
+    matrix(M + ox, 52 + oy, '%03d' % score, 6)
     for i in range(3):
-        display.rrect(W - M - 12 - i * 18 + ox, 22 + oy, 12, 12, 2, SIG if i < lives else LOW)
-    display.rect_filled(M + ox, 96 + oy, W - 2 * M, 1, LOW)
+        display.rrect(W - M - 12 - i * 18 + ox, 30 + oy, 12, 12, 2, SIG if i < lives else LOW)
+    display.rect_filled(M + ox, 104 + oy, W - 2 * M, 1, LOW)
     for d in drops:
         x = int(d[0]) + ox
         y = int(d[1]) + oy
@@ -1430,7 +1467,8 @@ while True:
         display.rrect(x, y, 16, 16, 3, SIG)
     for q in parts:
         q[0] += q[2]; q[1] += q[3]; q[3] += 0.5; q[4] -= 1
-        display.rect_filled(int(q[0]) + ox, int(q[1]) + oy, 4, 4, mix(BG, INK, q[4] * 28))
+        if FX0 <= q[0] < FX1 - 4 and FY0 <= q[1] < FY1 - 4:      # sparks die at the field's edge
+            display.rect_filled(int(q[0]) + ox, int(q[1]) + oy, 4, 4, mix(BG, INK, q[4] * 28))
     parts = [q for q in parts if q[4] > 0][-24:]
     display.rrect(int(px) - 48 + ox, PY + oy, 96, 12, 3, INK)
     display.flush()
@@ -1452,7 +1490,7 @@ W = display.WIDTH
 H = display.HEIGHT
 c = display.color
 F = display
-M = 24                         # the margin. Everything lines up on it
+M = 32                         # the margin and the safe area: nothing is drawn nearer to an edge than this
 
 BG   = c(0, 0, 0)              # the panel. Pure black = pixels off
 INK  = c(236, 232, 220)        # bone white: text, lit cells
@@ -1467,6 +1505,9 @@ _H = ('3E5149453E' '00427F4000' '4261514946' '2141454B31' '1814127F10'     # 0 1
       '0036360000' '0060600000' '0808080808')                              # : . -
 DIG = bytes([int(_H[i:i + 2], 16) for i in range(0, 130, 2)])
 
+def clamp(v, lo, hi):                   # keep a moving thing inside its field
+    return max(lo, min(hi, v))
+
 def dot(x, y, r, col):                  # a smooth filled circle
     display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
 
@@ -1480,11 +1521,11 @@ def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in 
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 22, name, INK)
+    x = M + label(M, 30, name, INK)
     if note:
-        label(x + 12, 22, '/ ' + note)
-    rlabel(22, right, col)
-    rule(48)
+        label(x + 12, 30, '/ ' + note)
+    rlabel(30, right, col)
+    rule(56)
 
 def matrix(x, y, text, s, on=INK, off=LOW):     # dot-matrix numerals: 0-9 : . -   s = cell pitch, 6 to 18
     d = s - (1 if s < 8 else 2 if s < 12 else 3)
@@ -1503,7 +1544,11 @@ def mwidth(text, s):                    # how wide matrix() will draw
         n += 4 if ch in ':.' else 6
     return n * s
 
-CX, CY, R = W // 2, 196, 124
+def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
+    label(M, H - M - 14, left)
+    rlabel(H - M - 14, right)
+
+CX, CY, R = W // 2, 200, 120
 sx = sy = 0.0
 fr = 0
 
@@ -1515,9 +1560,9 @@ while True:
     deg = (sx * sx + sy * sy) ** 0.5 * 57.3
     flat = deg < 1.5
     # ax grows as the right edge drops, ay as the bottom edge drops: a bubble
-    # floats the other way, towards the high side.
-    bx = CX - int(max(-1.0, min(1.0, sx * 2.5)) * (R - 20))
-    by = CY - int(max(-1.0, min(1.0, sy * 2.5)) * (R - 20))
+    # floats the other way, towards the high side. clamp() keeps it on the crosshair.
+    bx = CX - int(clamp(sx * 2.5, -1.0, 1.0) * (R - 20))
+    by = CY - int(clamp(sy * 2.5, -1.0, 1.0) * (R - 20))
 
     display.clear(BG)
     strip('LEVEL', '', 'FLAT' if flat else 'TILTED', GOOD if flat else SIG)
@@ -1529,13 +1574,13 @@ while True:
     dot(CX, CY, 24, MID)                                    # the target ring
     dot(CX, CY, 22, BG)
     dot(bx, by, 16, GOOD if flat else SIG)
-    rule(H - 142)
+    rule(H - 134)
     t = '%04.1f' % min(99.9, deg)
-    matrix(M, H - 122, t, 10)
-    label(M + mwidth(t, 10) + 14, H - 122, 'DEG')
-    rlabel(H - 122, 'X %+.2f' % sx)
-    rlabel(H - 100, 'Y %+.2f' % sy)
-    rlabel(H - 36, 'BACK  LEAVE')
+    matrix(M, H - 120, t, 8)
+    label(M + mwidth(t, 8) + 14, H - 120, 'DEG')
+    rlabel(H - 120, 'X %+.2f' % sx)
+    rlabel(H - 98, 'Y %+.2f' % sy)
+    foot('')
     display.flush()
 
     fr += 1
@@ -1553,7 +1598,7 @@ W = display.WIDTH
 H = display.HEIGHT
 c = display.color
 F = display
-M = 24                         # the margin. Everything lines up on it
+M = 32                         # the margin and the safe area: nothing is drawn nearer to an edge than this
 
 BG   = c(0, 0, 0)              # the panel. Pure black = pixels off
 INK  = c(236, 232, 220)        # bone white: text, lit cells
@@ -1576,20 +1621,27 @@ def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in 
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 22, name, INK)
+    x = M + label(M, 30, name, INK)
     if note:
-        label(x + 12, 22, '/ ' + note)
-    rlabel(22, right, col)
-    rule(48)
+        label(x + 12, 30, '/ ' + note)
+    rlabel(30, right, col)
+    rule(56)
 
-def slab(y, text, down, note='TAP'):    # THE action: a block of signal colour. It inverts under the finger
-    display.rrect(M, y, W - 2 * M, 60, 4, INK if down else SIG)
-    display.ftext(M + 20, y + 20, text, F.SG20, BG, 30)
-    display.ftext(W - M - 20 - display.fwidth(note, F.M12, 14), y + 24, note, F.M12, BG, 14)
+def key(y, text, down, note='TAP'):     # THE action: an outlined key, 48 tall. It fills under the finger
+    if down:
+        display.rrect(M, y, W - 2 * M, 48, 4, SIG)
+    else:
+        display.rrect_line(M, y, W - 2 * M, 48, 4, SIG)
+    display.ftext(M + 18, y + 11, text, F.SG20, BG if down else SIG, 30)
+    display.ftext(W - M - 18 - display.fwidth(note, F.M12, 14), y + 16, note, F.M12, BG if down else MID, 14)
 
-BX, BY = M, 64                      # the picture
-BW, BH = W - 2 * M, H - 142 - 16 - 64
-SY = H - 118
+def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
+    label(M, H - M - 14, left)
+    rlabel(H - M - 14, right)
+
+BX, BY = M, 72                      # the picture
+BW, BH = W - 2 * M, H - 126 - 16 - 72
+KY = H - 110
 
 live = False
 misses = 0
@@ -1603,9 +1655,9 @@ while True:
     now = time.ticks_ms()
     g = touch.gesture()             # Back closes the app; the OS turns the camera off
     p = touch.pos()
-    down = bool(hit(p, M, SY, W - 2 * M, 60))
+    down = bool(hit(p, M, KY, W - 2 * M, 48))
 
-    cur = buttons.pressed(1)        # shortcut: Button 1 does what the slab does
+    cur = buttons.pressed(1)        # shortcut: Button 1 does what the key does
     shoot = (cur and not prev) or (g == 'press' and down)
     prev = cur
 
@@ -1630,15 +1682,14 @@ while True:
             if misses >= 3:             # pulled out, most likely
                 camera.stop()
                 live = False
-        rule(H - 142)
-        slab(SY, 'SHOOT', down)
+        rule(H - 126)
+        key(KY, 'SHOOT', down)
     else:
         display.rrect_line(BX, BY, BW, BH, 4, LOW)
         display.ftext(M + 20, BY + 24, 'No camera', F.SG24, INK)
         display.ftext(M + 20, BY + 60, camera.status(), F.P16, MID)
-        rule(H - 142)
-    label(M, H - 36, note)
-    rlabel(H - 36, 'BACK  LEAVE')
+        rule(H - 126)
+    foot(note)
     display.flush()
 
     fr += 1
@@ -1656,7 +1707,7 @@ W = display.WIDTH
 H = display.HEIGHT
 c = display.color
 F = display
-M = 24                         # the margin. Everything lines up on it
+M = 32                         # the margin and the safe area: nothing is drawn nearer to an edge than this
 
 BG   = c(0, 0, 0)              # the panel. Pure black = pixels off
 INK  = c(236, 232, 220)        # bone white: text, lit cells
@@ -1681,11 +1732,11 @@ def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in 
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 22, name, INK)
+    x = M + label(M, 30, name, INK)
     if note:
-        label(x + 12, 22, '/ ' + note)
-    rlabel(22, right, col)
-    rule(48)
+        label(x + 12, 30, '/ ' + note)
+    rlabel(30, right, col)
+    rule(56)
 
 def matrix(x, y, text, s, on=INK, off=LOW):     # dot-matrix numerals: 0-9 : . -   s = cell pitch, 6 to 18
     d = s - (1 if s < 8 else 2 if s < 12 else 3)
@@ -1703,6 +1754,10 @@ def mwidth(text, s):                    # how wide matrix() will draw
     for ch in text:
         n += 4 if ch in ':.' else 6
     return n * s
+
+def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
+    label(M, H - M - 14, left)
+    rlabel(H - M - 14, right)
 
 PORT = 8080
 hits = 0
@@ -1732,19 +1787,19 @@ try:
             last = (ip, hits)
             display.clear(BG)
             strip('SERVER', 'PORT %d' % PORT, 'ONLINE' if ip else 'NO WIFI', GOOD if ip else BAD)
-            label(M, 68, 'OPEN IN A BROWSER')
-            display.ftext(M, 92, 'http://%s:%d/' % (ip, PORT) if ip else 'Waiting for WiFi', F.SG24, INK)
-            rule(140)
-            label(M, 160, '01'); display.ftext(72, 154, '/', F.SG20, INK); rlabel(160, 'A PAGE')
-            rule(194)
-            label(M, 214, '02'); display.ftext(72, 208, '/api/info', F.SG20, INK); rlabel(214, 'JSON')
-            rule(248)
+            label(M, 74, 'OPEN IN A BROWSER')
+            display.ftext(M, 96, 'http://%s:%d/' % (ip, PORT) if ip else 'Waiting for WiFi', F.SG24, INK)
+            rule(144)
+            label(M, 164, '01'); display.ftext(M + 48, 158, '/', F.SG20, INK); rlabel(164, 'A PAGE')
+            rule(198)
+            label(M, 218, '02'); display.ftext(M + 48, 212, '/api/info', F.SG20, INK); rlabel(218, 'JSON')
+            rule(252)
             t = '%04d' % hits
             matrix(M, 276, t, 12)
             label(M + mwidth(t, 12) + 14, 276, 'REQUESTS')
             label(M + mwidth(t, 12) + 14, 296, 'SERVED')
-            rule(H - 62)
-            rlabel(H - 36, 'BACK  STOP THE SERVER')
+            rule(H - 70)
+            foot('', 'BACK  STOP THE SERVER')
             display.flush()
         time.sleep_ms(100)
         gc.collect()
