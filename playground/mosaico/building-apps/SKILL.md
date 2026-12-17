@@ -8,11 +8,12 @@ metadata:
 
 # gotchiOS — Building Apps (OpenGotchi mosaico)
 
-Write MicroPython apps for a mosaico (Espressif ESP-Mosaico — ESP32-S31, CO5300 QSPI AMOLED **480x480** square, capacitive touch, 2 buttons, ES8311 speaker + mic, battery gauge, WiFi, 16MB flash + PSRAM, plus an optional plug-in camera and an optional robot body).
+Write MicroPython apps for a mosaico (Espressif ESP-Mosaico — ESP32-S31, CO5300 QSPI AMOLED **480x480** square, capacitive touch, 2 buttons, BMI270 motion sensor (tilt, shake), ES8311 speaker + mic, battery gauge, WiFi, 16MB flash + PSRAM, plus an optional plug-in camera and an optional robot body).
 
 ## Behavior rules
 
 - Focus purely on writing correct app code. The playground handles running and installing the app itself — never ask the user for a device hash, secret, or any connection detail.
+- Every app wears the gotchiOS look: the colours, typefaces and layout in "The gotchiOS look". Start from the Template, and do not invent another palette.
 - Always include `app_logo_raw` — 1bpp 24x24 pixel icon as base64 (72 bytes raw). Generate one if the user doesn't provide it.
 - File naming: `breakout.py` → "breakout", `space_invaders.py` → "space invaders". Prefix `z_` to sort to end.
 
@@ -22,10 +23,10 @@ Write MicroPython apps for a mosaico (Espressif ESP-Mosaico — ESP32-S31, CO530
 |---|---|
 | Display | CO5300 QSPI AMOLED, **480 x 480** square, used in its native orientation |
 | Touch | CST9220 capacitive (I2C 0x5A) |
-| Buttons | **Button 1** (AI) and **Button 2** (BOOT). Buttons 3-4 are NOT wired. The POWER button belongs to the system |
+| Buttons | **Button 2** (BOOT) is the **Back** button — it closes the app. **Button 1** (AI) is the voice button. Buttons 3-4 are NOT wired. The POWER button belongs to the system |
 | Buzzer | No piezo — `buzzer.tone()` is a soft chime on the speaker; `buzzer.click()` / `buzzer.beep()` are silent |
 | Audio | ES8311 codec: speaker + microphone, 16-bit mono PCM |
-| IMU | **None.** `imu.*` still imports but always returns zeros |
+| Motion | BMI270 accelerometer + gyroscope → `imu`: tilt, shake, turning |
 | RTC | **No clock chip.** The time comes from the internet once WiFi is up |
 | Power | BQ27220 fuel gauge — battery voltage, percent, charging state. The cell is tiny (65 mAh) |
 | Camera | Optional plug-in camera module → `camera` |
@@ -34,25 +35,27 @@ Write MicroPython apps for a mosaico (Espressif ESP-Mosaico — ESP32-S31, CO530
 
 ## Writing apps — CRITICAL RULES
 
-1. **Exit gesture REQUIRED in every app main loop. The exit gesture is `swipe_left`.**
+1. **The Back button closes the app — no gesture does. Do NOT write an exit gesture.**
+
+   Back is Button 2 (BOOT). A tap on it closes the app, and the OS does that by itself: a normal app has no exit code at all. It only has to keep its loop turning.
 
    ```python
-   g = touch.gesture()
-   if g == 'swipe_left':      # ✅ CORRECT — 'swipe_left' is the exit gesture
+   while True:
+       g = touch.gesture()      # ✅ call it every frame — this is where the OS closes the app
+       # ... update, draw ...
+       display.flush()
+       time.sleep_ms(33)
+   ```
+
+   **Every swipe belongs to the app.** `swipe_left`, `swipe_right`, `swipe_up` and `swipe_down` all reach the app and none of them closes it. Use them freely as controls, and never wire one to `system.exit()`.
+
+   ```python
+   # ❌ WRONG — swipes do not close apps on this device. Delete this.
+   if g == 'swipe_left':
        system.exit()
    ```
 
-   **Never build anything on `swipe_right`.** The OS itself closes the app on a right swipe: `touch.gesture()` never returns `'swipe_right'` to an app, so code that waits for it (back, previous page, undo) never runs.
-
-   ```python
-   # ❌ WRONG — this branch is never reached. The app is already closed.
-   if g == 'swipe_right':
-       page -= 1
-   ```
-
-   Use `swipe_up` / `swipe_down` or a tap on an on-screen button for in-app navigation.
-
-   **The one exception is a game played by swiping in all four directions** (2048, snake, sliding puzzle, maze). There `swipe_left` and `swipe_right` are moves, so neither may close the game. Such a game follows "Swipe games" under "Game patterns" instead: it reads gestures through the `gesture()` wrapper shown there and exits on an on-screen ✕ button.
+   Two kinds of app handle Back themselves: an app with more than one screen (Back steps one screen back — see "The Back button"), and an app that must stop something before it closes (see "Cleaning up on exit").
 
 2. **Sleep REQUIRED in every loop:** `time.sleep_ms(33)` minimum. A loop that never sleeps starves the rest of the OS and empties the small battery.
 
@@ -64,26 +67,242 @@ Write MicroPython apps for a mosaico (Espressif ESP-Mosaico — ESP32-S31, CO530
 
 6. **Imports go at the top of the file, and only the modules in this document exist.** `math` is available. `random` and `json` are NOT — use the workarounds below.
 
-7. **Display:** 480x480, call `display.flush()` once per frame, `display.clear(color)` before redraw. `display.text(x, y, string, size, color)` — x,y first!
+7. **Display:** 480x480, call `display.flush()` once per frame, `display.clear(color)` before redraw. `display.text(x, y, string, size, color)` — x,y first! **Every number given to `display.*` must be an `int`:** a position, size, radius, colour part or alpha that is a float raises `TypeError` and the app dies. Wrap anything that came from `/`, `math.*`, `imu.*` or a glide in `int()`.
 
 8. **Colors:** Always `display.color(r, g, b)`, never hardcode RGB565. AMOLED blacks are true black — `display.color(0,0,0)` costs no power, so dark UIs are cheap.
 
 9. **Never hardcode 480.** Derive from `display.WIDTH` / `display.HEIGHT` so the app also runs on other gotchiOS panels.
 
-10. **Touch is the control. Buttons are only a shortcut, and there is no IMU.** Every app must be fully usable with touch alone — taps, drags and swipes. Buttons 1 and 2 are two small side buttons (AI and BOOT): offer one only as an extra shortcut for something touch already does, never as the only way to play, navigate or confirm, and never as a game's main control. Never use tilt or shake as a control — `imu.accel()` is always `(0.0, 0.0, 0.0)` here.
+10. **Touch is the control; motion is a second one.** Menus, buttons and every choice the user makes work by touch: taps, drags and swipes. The motion sensor (`imu`) may steer a game by tilt or answer a shake; an app that uses it says so on screen, and gives a shake a tap that does the same. Button 2 is the Back button: never read it with `buttons.pressed(2)` and never give it another job. Button 1 (AI) may be offered only as an extra shortcut for something touch already does, never as the only way to play, navigate or confirm.
 
 11. **No clock chip.** Check `rtc.status() == 'synced'` before `rtc.now()`, and draw a "syncing" state until then. `rtc.now()` raises `OSError` before the first sync.
 
-12. **Never put `touch.gesture()` or `system.exit()` inside a bare `try: ... except:`.** Leaving an app is delivered as a `SystemExit` exception, and a bare `except:` swallows it — the app can then never be closed. Catch `Exception` instead. The only place an app may catch `SystemExit` is the small `gesture()` wrapper shown in "Swipe games" and "Cleaning up on exit".
+12. **Never use a bare `try: ... except:` in the main loop, and never catch `SystemExit`.** The OS closes an app by raising `SystemExit` — inside `touch.gesture()`, or inside the next `time.sleep_ms()` / `display.flush()` if the app is not reading gestures. A bare `except:` swallows it and the app cannot be closed. Catch `Exception` instead.
 
 13. **Camera and body are optional hardware.** Always check `camera.available()` / `body.available()` and draw a "not connected" state when it is `False`.
 
 14. **Keep files under 15KB.** Larger works but loads from slower PSRAM.
 
+15. **Follow the gotchiOS look.** Every app starts from the kit in the next section and uses its colours, typefaces and layout. No other palette, no 5x7 `display.text` for interface text, no jagged `display.circle_filled` where `dot()` belongs.
+
+## The gotchiOS look — every app wears it
+
+gotchiOS has one visual language: the one its home screen and built-in apps use. An app that follows it looks like part of the device. It comes down to five ideas:
+
+1. **Black first.** The screen is pure black (`BG`); on this AMOLED black pixels are switched off. Content is light on black, and cards are only a little lighter than black. Never fill the screen with a bright or coloured background.
+2. **One accent.** An app has ONE accent colour and spends it on the one thing that matters on each screen: the ring round the main number, the primary button, the selected item. Everything else is the neutrals. `OK` / `WARN` / `CRIT` are for status, not decoration.
+3. **Type carries the screen.** One hero per screen (a big number or a short title), then quiet labels. Always the typefaces (`display.ftext`), never the 5x7 pixel font.
+4. **Round and smooth.** Cards, buttons, bars and circles are drawn with `display.rrect*`, which is anti-aliased. `display.circle_filled`, `display.circle` and `display.line` have jagged edges: draw circles with `dot()` from the kit, and keep `rect_filled` for 1px rules.
+5. **It moves.** A value glides to its new place, a pressed button gives way, things arrive with an ease. Nothing blinks and nothing jumps.
+
+### The kit — the top of every app
+
+Start every app with this block. The neutrals stay exactly as they are. Set the four accent lines from the accent table. Delete the helpers and colours the app does not use (files must stay under 15KB), and do not rename what is left.
+
+```python
+import display, touch, time, system, gc, math
+
+W = display.WIDTH
+H = display.HEIGHT
+c = display.color
+F = display
+
+# Neutrals: the same in every app.
+BG   = c(0, 0, 0)          # the screen. Pure black = pixels off
+SF1  = c(20, 22, 28)       # cards
+SF2  = c(29, 32, 40)       # chips, tracks, anything raised
+HAIR = c(42, 46, 56)       # 1px borders and dividers
+TX1  = c(242, 244, 248)    # main text
+TX2  = c(154, 161, 175)    # labels
+TX3  = c(92, 99, 112)      # hints, disabled
+OK   = c(52, 211, 153)     # status only
+WARN = c(251, 191, 36)
+CRIT = c(248, 113, 113)
+# This app's ONE accent: four lines from the accent table.
+ACC  = c(167, 139, 250)    # the accent
+ACC2 = c(124, 58, 237)     # its deep end, for gradients
+ACS  = c(196, 181, 253)    # its soft end, for text on a tint
+ONA  = TX1                 # text on an accent fill
+
+def mix(a, b, t):                       # blend two colours: t = 0 is a, 256 is b
+    r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8
+    g = (((a >> 5) & 63) * (256 - t) + ((b >> 5) & 63) * t) >> 8
+    bl = ((a & 31) * (256 - t) + (b & 31) * t) >> 8
+    return (r << 11) | (g << 5) | bl
+
+def ease(t):                            # 0..1 in, 0..1 out: quick start, soft landing
+    t = 1.0 - min(1.0, max(0.0, t))
+    return 1.0 - t * t * t
+
+def dot(x, y, r, col):                  # a smooth filled circle
+    display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
+
+def glow(x, y, r, col):                 # soft halo on black. Draw it BEFORE what sits on it
+    for i in range(4):
+        dot(x, y, r - i * r // 5, mix(BG, col, 14 + i * 16))
+
+def centred(y, s, font, col, trk=0):
+    display.ftext((W - display.fwidth(s, font, trk)) // 2, y, s, font, col, trk)
+
+def hit(p, x, y, w, h):                 # is the finger on this box (with 8px of grace)?
+    return p and x - 8 <= p[0] < x + w + 8 and y - 8 <= p[1] < y + h + 8
+
+def header(eyebrow, title, chip=None):  # the top of every screen
+    dot(24, 15, 3, ACC)
+    display.ftext(36, 9, eyebrow, F.P12, TX2, 26)
+    display.ftext(20, 38, title, F.SG24, TX1)
+    if chip:
+        w = display.fwidth(chip, F.P13) + 22
+        display.rrect(W - 20 - w, 40, w, 26, 13, SF2)
+        display.ftext(W - 9 - w, 45, chip, F.P13, TX2)
+
+def card(x, y, w, h):
+    display.rrect(x, y, w, h, 18, SF1)
+    display.rrect_line(x, y, w, h, 18, HAIR)
+
+def button(x, y, w, h, label, down, kind=0):    # kind: 0 quiet, 1 primary, 2 tinted
+    if down:
+        x += 2; y += 2; w -= 4; h -= 4
+    r = min(18, h // 2)
+    col = TX1
+    if kind == 1:
+        display.rrect_grad(x, y, w, h, r, ACC, ACC2)
+        col = ONA
+    elif kind == 2:
+        display.rrect(x, y, w, h, r, mix(BG, ACC, 40))
+        display.rrect_line(x, y, w, h, r, mix(BG, ACC, 90))
+        col = ACS
+    else:
+        display.rrect(x, y, w, h, r, SF2 if down else SF1)
+        display.rrect_line(x, y, w, h, r, HAIR)
+    display.ftext(x + (w - display.fwidth(label, F.P16)) // 2,
+                  y + (h - display.fline(F.P16)) // 2, label, F.P16, col)
+
+def bar(x, y, w, frac, col):            # progress bar, frac 0..1
+    display.rrect(x, y, w, 8, 4, SF2)
+    f = int(w * min(1.0, max(0.0, frac)))
+    if f >= 8:
+        display.rrect(x, y, f, 8, 4, col)
+
+def ring(x, y, r, th, frac, col):       # progress ring, frac 0..1, from the top. Clears its inside
+    dot(x, y, r, SF2)
+    dot(x, y, r - th, BG)
+    m = r - th // 2
+    n = int(19 * m / th)
+    for i in range(int(n * min(1.0, max(0.0, frac))) + 1):
+        a = i * 6.2832 / n - 1.5708
+        dot(x + int(math.cos(a) * m), y + int(math.sin(a) * m), th // 2, col)
+```
+
+### The accent — pick ONE, by what the app is about
+
+| Accent | For | `ACC` | `ACC2` | `ACS` | `ONA` |
+|---|---|---|---|---|---|
+| violet | the default: tools, AI, music, anything else | `c(167, 139, 250)` | `c(124, 58, 237)` | `c(196, 181, 253)` | `TX1` |
+| sky | weather, water, time, travel, calm | `c(56, 189, 248)` | `c(2, 132, 199)` | `c(125, 211, 252)` | `BG` |
+| mint | health, habits, money, growth | `c(52, 211, 153)` | `c(5, 150, 105)` | `c(110, 231, 183)` | `BG` |
+| amber | focus, timers, energy, food | `c(251, 191, 36)` | `c(217, 119, 6)` | `c(252, 211, 77)` | `BG` |
+| coral | heart, alerts, action games | `c(248, 113, 113)` | `c(220, 38, 38)` | `c(252, 165, 165)` | `TX1` |
+| pink | pets, social, fun | `c(244, 114, 182)` | `c(219, 39, 119)` | `c(249, 168, 212)` | `TX1` |
+
+- A tint of the accent is `mix(BG, ACC, 40)` for the fill and `mix(BG, ACC, 90)` for its border, with `ACS` text on it. `button(..., kind=2)` does this.
+- A game may colour its pieces with the status colours and the other accents' `ACC` values (rows of bricks, kinds of enemy). Its score, buttons and menus still use the one accent.
+- Do not invent colours outside this section. Dark saturated colours shimmer on this panel, and a second accent makes the screen look like a demo.
+
+### Type
+
+| Role | Font | Line height | Colour |
+|---|---|---|---|
+| Hero number | `F.SG72` (**digits and `:` only**) | 93 | `TX1` |
+| Big number | `F.SG36` (**digits, space and `: . + - A P M` only**) | 47 | `TX1` |
+| Big word, score | `F.SG28` | 37 | `TX1` |
+| Screen title | `F.SG24`, at (20, 38) | 32 | `TX1` |
+| Card headline | `F.SG20` or `F.SG18` | 26 / 24 | `TX1` |
+| Body, button label | `F.P16` | 22 | `TX1`, or `TX2` for secondary |
+| Chip, caption, hint | `F.P13` | 18 | `TX2`; hints `TX3` |
+| Eyebrow: the small spaced-out label | `F.P12`, UPPERCASE, track `26` | 17 | `TX2`, or `ACS` |
+| Codes, addresses | `F.M12` | 17 | `TX2` or `ACS` |
+
+- **`SG72` and `SG36` hold numbers only.** A letter in them is not drawn at all: `"Hello"` in `SG36` leaves the screen empty, and a `-` in `SG72` disappears. For a big word use `SG28`.
+- One hero per screen. If two things are big, neither is.
+- Lines of text must not touch. `y` is the top of a line and the line is as tall as the table says (`display.fline(font)`), so the next thing starts at least that far below. An `SG72` digit is about 43 wide: `88:88` is 193.
+- Sentence case for titles and buttons ("Deep work", "Start"). UPPERCASE only for eyebrows.
+- Join the parts of a hint with a middle dot: `'tap: start  \xb7  Back to leave'`.
+
+### Layout
+
+```
+y 0    +------------------------------------------+
+       | o EYEBROW                                |  header(): dot (24,15), eyebrow (36,9)
+       | Title                           ( chip ) |  title (20,38), chip at the right
+y 76   +------------------------------------------+
+       |                                          |
+       |      one hero, or a stack of cards       |  text from x 20, cards from x 16
+       |                                          |
+       +------------------------------------------+
+       |            [  main button  ]             |  centre line H - 76, 48-56 tall
+       |          hint line, P13, TX3             |  y = H - 38
+y 480  +------------------------------------------+
+```
+
+- Positions and sizes are multiples of 4. Text sits 20 from the sides, cards 16, and cards are `W - 32` wide.
+- Cards: radius 18, 16-18 of padding inside, 8-12 between them. A tile in a grid: radius 16.
+- Touch targets are 48 or taller, and wide: the full row or half of it. A fingertip covers about 90px here, so no small buttons side by side.
+- One primary (`kind=1`) button per screen. Other actions are quiet buttons or swipes.
+- **Add the heights up before drawing.** Between the header (ends at y 76) and the main button (starts near H - 104) there are about 290px. An `SG72` number takes 93 of them, a `ring()` of r 124 takes 248, a row of two dice 150. A hero number and a big picture do not both fit: make the number `SG36`, or drop the button and let a tap anywhere do its job.
+- **Nothing overlaps.** Text does not sit on the edge of a card, a number does not touch a button, and a `glow()` stays clear of cards and buttons. Leave 12 or more between blocks.
+- Keep the four corners clear for 24px, and place the bottom rows from `H`, not from the top.
+- A full-screen game has no header: an eyebrow and an `SG28` score top-left, lives top-right, and the rest is the game.
+
+### Parts
+
+| Part | Recipe |
+|---|---|
+| Stat card | `card(x, y, w, 96)`, eyebrow `P12` `TX2` at (x+16, y+14), value `SG28` at (x+16, y+38) |
+| List row | `card()` 56 tall, label `P16` at x+18, value right-aligned in `TX2`. The selected row is filled `mix(BG, ACC, 40)` with `ACS` text |
+| Chip | 26 tall, radius 13, `SF2`, `P13` `TX2` text 11 from each side. A status chip is `mix(BG, OK, 40)` with `OK` text |
+| Toggle | pill 52 x 30, radius 15: `SF2` when off, `ACC` when on. Knob `dot(..., 11, TX1)` that glides across |
+| Page dots | at y = H - 58: the current page a 14 x 5 `ACC` bar (radius 2), the others `dot(..., 2, TX3)` |
+| Progress | `bar()` in a card, `ring()` round the hero |
+| Nothing-here state | one `SG20` line in `TX1`, one `P13` line in `TX2` under it, centred. No icon needed |
+
+### Motion
+
+The screen redraws about 12-15 times a second at best: sending one frame to the panel takes about 25 ms on its own. So:
+
+- **Animate by the clock, never by counting frames:** `k = ease(time.ticks_diff(now, t0) / 400)` runs 0 to 1 over 400 ms at any frame rate.
+- **Glide every value that changes** (a score, a bar, a ring, a position): each frame `shown += (target - shown) * 0.3`, and draw `shown`.
+- **Arrive:** new content rises 16px while it fades in: draw at `y + int((1 - k) * 16)` in `mix(BG, col, int(k * 256))`. There is no opacity on this screen; fading on black is mixing the colour with `BG`.
+- **Stagger** a list so its rows arrive 60 ms apart: `k = ease((ms - i * 60) / 300)`.
+- **Press:** pass `down = hit(touch.pos(), ...)` to `button()` and it gives way under the finger.
+- Small moves take 200-300 ms, a screen arriving 400-600 ms. Anything under 150 ms is a single frame, which is a jump.
+- Celebrate results only (a goal reached, a level cleared): a burst of sparks and one chime.
+- Never: blinking text, full-screen flashes, or more than two things moving at once on an app screen.
+
+### Signature moves — give each app one or two
+
+| Move | How |
+|---|---|
+| Hero in a ring | `ring()` round an `SG72` number, with `glow()` inside it (see "Example: app screen") |
+| Glow | `glow(x, y, r, ACC)` behind the hero or under a game piece. It is solid, so draw it first. One or two per screen, r up to 100 |
+| Gradient | `display.rrect_grad(x, y, w, h, r, ACC, ACC2)`: the primary button, a paddle, a knob. Never the whole screen |
+| Count-up | glide the number: `'%d' % int(shown + 0.5)` |
+| Sparks | on a hit or a win, 8 dots fly out and fade (see `burst()` in "Example: game") |
+| Shake | on a miss, offset everything drawn by a small random `(ox, oy)` that dies away in 5 frames |
+| Tilt | let the picture lean with the device: `ox = int(sx * 14)` shifts a background layer one way and the foreground the other (see `imu`) |
+
+### Drawing budget
+
+- **A still screen is drawn only when something changed** (see the Template). Games and running animations draw every frame. This is what makes the small battery last.
+- Per frame: one `display.clear`, up to about 150 small shapes, at most 24 sparks, one or two glows.
+- Costly: circles with r over 100, and `rrect_grad` or a translucent `rrect_a` over a large area. Never a full-screen `rrect_a` or `rrect_grad` every frame.
+- A translucent fill over black looks the same as a solid fill in `mix(BG, col, alpha)` and costs far less: use `mix`. A translucent `rrect_a` circle also shows a faint line down its middle, so build halos with `glow()`.
+- A heavy frame makes the app deaf: a quick tap that starts and ends inside one long frame is never seen.
+
 ## Quick API
 
 ```python
-import display, touch, time, system, gc, buttons, buzzer, battery, rtc, math
+import display, touch, time, system, gc, buttons, buzzer, battery, rtc, math, imu
 import audio, http, wifi, mqtt
 import camera, body                      # mosaico only, optional hardware
 
@@ -95,7 +314,10 @@ display.rrect(x,y,w,h,r,c)  display.ftext(x,y,s,font,c)  display.jpeg(path,x,y,w
 
 # Input
 touch.gesture()  touch.pos()  touch.touching()
-buttons.pressed(1)  buttons.pressed(2)  buttons.any()
+buttons.back()  buttons.pressed(1)  buttons.any()
+
+# Motion
+imu.accel()->(ax,ay,az) in g   imu.gyro()->(gx,gy,gz)   imu.tilt()->(tx,ty)
 
 # Audio
 audio.tone(hz,ms,vol)  audio.play(pcm,rate)  audio.record(ms,rate)
@@ -138,7 +360,7 @@ display.flush()                            # push to screen
 display.backlight(0-255)                   # AMOLED brightness
 ```
 
-Font: built-in 5x7 monospace. Char advance is `6 * (size + 1)` px and glyph height is `7 * (size + 1)` px — size 0 = 6px wide, 1 = 12px, 2 = 18px, 3 = 24px per char. Only ASCII 32-126 is drawn.
+Font: built-in 5x7 monospace, for a deliberately pixelated look only; interface text uses the typefaces below. Char advance is `6 * (size + 1)` px and glyph height is `7 * (size + 1)` px — size 0 = 6px wide, 1 = 12px, 2 = 18px, 3 = 24px per char. Only ASCII 32-126 is drawn.
 
 There is **no `display.flush_rect`** — flush the whole frame.
 
@@ -172,11 +394,15 @@ Fonts (the number is the size in px):
 
 | Family | Constants | Use for |
 |---|---|---|
-| Space Grotesk | `display.SG72` `SG36` `SG28` `SG24` `SG22` `SG20` `SG18` `SG12` | titles, big numbers |
+| Space Grotesk, **numbers only** | `display.SG72` (digits and `:`), `display.SG36` (digits, space and `: . + - A P M`) | the hero number, a clock |
+| Space Grotesk | `display.SG28` `SG24` `SG22` `SG20` `SG18` `SG12` | titles, headlines, scores |
 | IBM Plex Sans | `display.P18` `P16` `P15` `P14` `P13` `P12` `P11` `P10` | body text, labels, hints |
 | IBM Plex Mono | `display.M12` | codes, addresses |
 
-A circle is a rounded square: `display.rrect(cx - r, cy - r, 2 * r, 2 * r, r, color)`.
+- **`SG72` and `SG36` do not contain letters.** A character a font does not have is skipped there, so a word in `SG36` draws nothing. The biggest font for words is `SG28`.
+- The other fonts draw ASCII 32-126 and `· – — … ° ‘ ’ “ ” ×`; anything else comes out as `?`. Write the middle dot as `'\xb7'` and the degree sign as `'\xb0'`.
+
+A smooth circle is a rounded square: `display.rrect(cx - r, cy - r, 2 * r, 2 * r, r, color)`. That is `dot()` in the kit.
 
 Centering with a typeface:
 ```python
@@ -194,11 +420,9 @@ touch.pos()         # (x, y) or None — same coordinates as display
 touch.gesture()     # one-shot string, clears after read
 ```
 
-Gestures an app receives: `"none"`, `"press"`, `"release"`, `"swipe_up"`, `"swipe_down"`, `"swipe_left"`.
+Gestures: `"none"`, `"press"`, `"release"`, `"swipe_up"`, `"swipe_down"`, `"swipe_left"`, `"swipe_right"`.
 
-- `"swipe_left"` is the app **exit** gesture (see CRITICAL RULE 1).
-- `"swipe_right"` never reaches an app — the OS closes the app on it.
-- A four-direction swipe game is the exception to both: it takes `swipe_left` and `swipe_right` as moves (see "Swipe games").
+- All four swipes belong to the app. None of them closes it — the Back button does (see CRITICAL RULE 1).
 - There is no long-press gesture. To detect a hold, time `touch.touching()` yourself with `time.ticks_ms()`.
 - A swipe is a drag of 40px or more that ends within 800ms. Anything slower or shorter ends as `"release"`.
 - Swipes wait until they are read. `"press"` and `"release"` do not — a quick tap can come and go between two reads of a slow loop, so keep interactive loops at `time.sleep_ms(33)`.
@@ -215,31 +439,108 @@ if p and bx <= p[0] < bx + bw and by <= p[1] < by + bh:
 
 ```python
 import buttons
+buttons.back()        # True once for each tap of the Back button — see "The Back button"
+buttons.BACK          # 2 — which button is Back
+buttons.VOICE         # 1 — which button is the voice (AI) button
 buttons.pressed(n)    # n=1-4, returns bool
 buttons.any()         # any button pressed?
 buttons.which()       # list of pressed button numbers
 buttons.count(n)      # total presses of button n so far — never misses a short tap
 ```
 
-**Button 1 is the AI button, Button 2 is the BOOT button.** `buttons.pressed(3)` and `buttons.pressed(4)` always return `False`. A number outside 1-4 raises `ValueError`.
+**Button 2 (BOOT) is the Back button. Button 1 is the AI button.** `buttons.pressed(3)` and `buttons.pressed(4)` always return `False`. A number outside 1-4 raises `ValueError`.
 
-Buttons are a shortcut, not a control scheme (CRITICAL RULE 10). Wire one to an action only when a tap, drag or swipe already does the same thing, and do not build a game around them.
+Buttons are not a control scheme (CRITICAL RULE 10). Button 2 belongs to Back: read it only through `buttons.back()`. Wire Button 1 to an action only when a tap, drag or swipe already does the same thing, and do not build a game around it.
 
-Edge detection pattern:
+Edge detection for Button 1:
 ```python
-prev = [False, False]
+prev = False
 while True:
-    for i in (1, 2):
-        cur = buttons.pressed(i)
-        if cur and not prev[i - 1]:
-            pass  # button i just pressed
-        prev[i - 1] = cur
+    cur = buttons.pressed(1)
+    if cur and not prev:
+        pass  # button 1 just pressed
+    prev = cur
     time.sleep_ms(33)
 ```
 
-### imu — not available
+### The Back button
 
-There is no motion sensor on this device in gotchiOS. `import imu` works so that apps written for other gotchis still load, but `imu.accel()`, `imu.gyro()`, `imu.tilt()` and `imu.temperature()` always return zeros. Do not offer tilt or shake controls — use touch.
+- **A tap on Back closes the app.** The OS does it; the app needs no code for it.
+- **Holding Back always closes the app**, whatever the app does, so no app can keep the user in.
+- No touch gesture closes an app. Do not add an exit swipe or a ✕ close button.
+
+**An app with more than one screen handles Back itself**, so that Back steps one screen back instead of closing everything — a gallery behind a camera, settings behind a game, a detail page behind a list:
+
+```python
+if buttons.back():                # True once for each tap
+    if screen == 'detail':
+        screen = 'list'           # one screen back
+    else:
+        system.exit()             # on the first screen, Back leaves the app
+```
+
+- An app that calls `buttons.back()` is no longer closed by a tap — it decides. Call it once per frame on every screen, and always reach `system.exit()` from the first screen.
+- An app with a single screen does not call `buttons.back()` at all.
+- A hint that tells the user how to leave says "Back" — `"tap: shoot    Back: exit"` — never "swipe left to exit".
+
+### imu (BMI270 — tilt, shake, turning)
+
+```python
+import imu
+ax, ay, az = imu.accel()      # g: which way is down, plus any shaking
+gx, gy, gz = imu.gyro()       # degrees per second: how fast the device is turning
+tx, ty = imu.tilt()           # degrees, worked out from accel()
+imu.temperature()             # degrees C inside the chip, warmer than the room
+```
+
+Which way the numbers go, with the screen facing you:
+
+```
+ax   + right edge lower       - left edge lower
+ay   + bottom edge lower      - top edge lower
+az   +1 lying flat, screen up     0 standing upright     -1 face down
+```
+
+- Lying flat on a table reads about `(0, 0, 1)`. Standing upright reads about `(0, 1, 0)`.
+- The readings are fresh 100 times a second, and reading them costs nothing: call `imu.accel()` every frame. Range: 4 g either way, 2000 degrees per second either way.
+- **Smooth it.** Raw readings shiver, so glide towards them: `sx += (ax - sx) * 0.25`, and use `sx`.
+- **`imu.tilt()` is for showing an angle, not for steering.** `tx` is the lean front-to-back: 0 lying flat, +90 standing upright. `ty` is the lean side-to-side and runs the other way from `ax`: it is positive when the LEFT edge is lower. Steer with `imu.accel()`.
+- `gz` is how fast the device is being turned like a dial, flat on the table. `gx` and `gy` are how fast it is tipping.
+- Everything from `imu` is a float: wrap it in `int()` before it reaches `display.*`.
+- If all three of `imu.accel()` are exactly `0.0`, the sensor is not answering: fall back to touch.
+
+Steer left and right (works lying flat or held upright):
+```python
+sx += (imu.accel()[0] - sx) * 0.3
+player_x = max(30, min(W - 30, player_x + sx * 40))     # int(player_x) when drawing
+```
+
+Roll like a marble — the low edge pulls:
+```python
+ax, ay, az = imu.accel()
+vx = (vx + ax * 1.5) * 0.96            # 0.96 is friction
+vy = (vy + ay * 1.5) * 0.96
+x = max(r, min(W - r, x + vx))
+y = max(r, min(H - r, y + vy))
+```
+
+Steer up and down. People hold the device leaning back, so `ay` rests somewhere around 0.5, not 0. Measure from where it was when the game began:
+```python
+ay0 = imu.accel()[1]                    # once, when the game starts
+dy = imu.accel()[1] - ay0               # each frame: + is tipped towards the player
+```
+
+Shake (roll the dice, shuffle, clear):
+```python
+ax, ay, az = imu.accel()
+if ax * ax + ay * ay + az * az > 2.5 and time.ticks_diff(now, last_shake) > 500:
+    last_shake = now
+    roll()
+```
+
+Face down (pause, mute): `imu.accel()[2] < -0.8`.
+
+Motion is a second control, never the only one for anything the user must choose or confirm (CRITICAL RULE 10). An app steered by tilt says so on its first screen ("tilt to steer"), and offers a tap wherever it offers a shake.
 
 ### buzzer
 
@@ -354,7 +655,7 @@ http.server.is_running()                      # bool
 http.server.port()                            # int, 0 when stopped
 ```
 
-Handlers run on the MicroPython task, one request at a time, and block the app while running — keep them short. **Always `http.server.stop()` before the app closes** — including when the OS closes it on a right swipe (see "Cleaning up on exit").
+Handlers run on the MicroPython task, one request at a time, and block the app while running — keep them short. **Always `http.server.stop()` before the app closes**, in a `finally` (see "Cleaning up on exit").
 
 ### camera (optional plug-in module)
 
@@ -375,7 +676,7 @@ camera.stop()             # turn it off
 - If `camera.show` returns `False` a few frames in a row, the module was most likely pulled out: `camera.stop()` and go back to waiting for `camera.available()`.
 - `camera.snap` creates the folder if needed. Save photos under `/littlefs/photos/`. Storage is small (under 2 MB for everything), so keep few photos and offer a way to delete them with `system.remove(path)`.
 - Show a saved photo with `display.jpeg(path, x, y, w, h)`.
-- The OS turns the camera off when the app closes, but call `camera.stop()` yourself on exit anyway.
+- The OS turns the camera off when the app closes, so a camera app needs no exit code for it.
 
 ### body (optional StackChan robot body)
 
@@ -399,7 +700,7 @@ body.touched()                # touch pads being touched, one bit each (0 = none
 - Call `body.wake()` once before the first `body.look()`.
 - The motors let go a moment after each move, so the head can always be moved by hand and `body.where()` reads where it ended up.
 - Move gently: use 300 ms or more per move, and do not send a new `body.look()` every frame.
-- **On exit: `body.light(0, 0, 0)` then `body.sleep()`.**
+- **On exit: `body.light(0, 0, 0)` then `body.sleep()`**, in a `finally` (see "Cleaning up on exit").
 
 ```python
 if body.available() and body.wake():
@@ -515,29 +816,23 @@ gc.collect()    # run garbage collector
 
 ## Cleaning up on exit
 
-The OS closes the app on a right swipe by raising `SystemExit` inside `touch.gesture()`, so code after your `swipe_left` check does not run in that case. An app that leaves something running — the HTTP server, the recorder, the body's motors or lights — must read gestures through a wrapper so the clean-up runs on both ways out:
+The OS closes the app from the middle of its main loop, by raising `SystemExit`. An app that leaves something running — the HTTP server, the recorder, the body's motors or lights — puts its main loop inside `try` / `finally`, so the clean-up runs on every way out: a tap on Back, a hold, or the app's own `system.exit()`.
 
 ```python
 def cleanup():
     http.server.stop()
 
-def gesture():
-    try:
-        return touch.gesture()
-    except SystemExit:        # the OS is closing the app
-        cleanup()
-        system.exit()
-
-while True:
-    g = gesture()
-    if g == 'swipe_left':
-        cleanup()
-        system.exit()
-    # ... draw ...
-    time.sleep_ms(33)
+try:
+    while True:
+        g = touch.gesture()
+        # ... update, draw ...
+        display.flush()
+        time.sleep_ms(33)
+finally:
+    cleanup()
 ```
 
-Apps that only draw and read input do not need this.
+Use `finally`, never `except` — the `SystemExit` has to keep going. Apps that only draw and read input do not need this, and neither does the camera (the OS turns it off).
 
 ## No `random` / `json` modules — workarounds
 
@@ -595,65 +890,48 @@ Pick the control from what the player does — always touch, never buttons:
 |---|---|
 | Steers, aims, moves a paddle or ship | Follow the finger with `touch.pos()` |
 | Fires, jumps, flaps, picks a card | Tap — `'press'` |
+| Rolls a ball, balances, steers by leaning the device | Tilt — `imu.accel()`, see `imu` |
+| Rolls dice, shuffles, clears | Shake, and a tap that does the same — see `imu` |
 | Moves one step in a direction (2048, snake, sliding puzzle, maze) | Swipes in all four directions — see "Swipe games" |
+| Leaves the game | The Back button — nothing to write |
 | Holds to charge or accelerate | Time `touch.touching()` |
 
-There is no tilt on this device — steer with the finger:
+Steer with the finger, and let the piece glide to it:
 ```python
 p = touch.pos()
 if p:
-    player_x = p[0]                    # follow the finger
+    player_x += (p[0] - player_x) * 0.5    # glide to the finger; int(player_x) when drawing
     # or: player_x += 6 if p[0] > W // 2 else -6   # left half / right half
 ```
 
 ### Swipe games
 
-A game whose moves ARE swipes needs all four directions. Written the normal way it is unplayable: the first left swipe hits the `swipe_left` exit and the first right swipe makes the OS close the app. In a swipe game, and only in a swipe game, do all three of these:
-
-1. **Read gestures through the wrapper below.** The OS delivers its right-swipe close as a `SystemExit` raised inside `touch.gesture()`. Catching it there — and nowhere else — turns the right swipe back into a move.
-2. **Do not exit on `swipe_left`.** It is a move.
-3. **Draw a ✕ close button in the top-right corner on every screen** — title, play, pause and game over. It is now the only way out, so draw it last so nothing covers it, and keep the playfield out of that corner.
+All four swipes reach the app and none of them closes it, so a swipe game reads them directly:
 
 ```python
-XS = 56                          # ✕ button size
-XX = W - XS - 12                 # top-right corner
-XY = 12
-
-def gesture():
-    try:
-        return touch.gesture()
-    except SystemExit:           # the OS's right-swipe close — a move in this game
-        return 'swipe_right'
-
-def draw_close():
-    display.rrect(XX, XY, XS, XS, 14, GRAY)
-    display.line(XX + 19, XY + 19, XX + XS - 19, XY + XS - 19, WHITE)
-    display.line(XX + XS - 19, XY + 19, XX + 19, XY + XS - 19, WHITE)
-
-while True:
-    g = gesture()
-    if g == 'press':
-        p = touch.pos()
-        if p and p[0] >= XX - 8 and p[1] <= XY + XS + 8:
-            system.exit()        # called outside the wrapper, so nothing catches it
-    elif g == 'swipe_left':
-        move(-1, 0)
-    elif g == 'swipe_right':
-        move(1, 0)
-    elif g == 'swipe_up':
-        move(0, -1)
-    elif g == 'swipe_down':
-        move(0, 1)
-
-    # ... draw the game ...
-    draw_close()
-    display.flush()
-    time.sleep_ms(33)
+g = touch.gesture()
+if g == 'swipe_left':
+    move(-1, 0)
+elif g == 'swipe_right':
+    move(1, 0)
+elif g == 'swipe_up':
+    move(0, -1)
+elif g == 'swipe_down':
+    move(0, 1)
 ```
 
-- Call `system.exit()` only from the main loop, never from inside `gesture()` or any other `try`.
-- If the game leaves something running (recorder, HTTP server, body), stop it right before that `system.exit()`.
-- A game that only needs up and down, or only taps and drags, is NOT a swipe game: keep the normal `swipe_left` exit and plain `touch.gesture()`.
+The player leaves with the Back button. No wrapper around `touch.gesture()`, no ✕ close button, no exit swipe.
+
+### Game feel
+
+What makes a game feel alive here costs a few lines each. "Example: game" has all of them:
+
+- The player's piece **glides** to the finger instead of snapping to it.
+- A hit throws **sparks** in the colour of what was hit. A miss **shakes** the screen.
+- The score **counts up**, and the thing to watch carries a `glow()`.
+- Moving pieces leave a **tail**: two or three smaller, dimmer `dot()`s behind them, in `mix(BG, col, 70)`.
+- Game over is a `card()` with the score as the hero, the best under it, and "tap to play again".
+- Pieces are `dot()`s and rounded `display.rrect()`s in the accent and status colours, on black. No 5x7 text and no plain white rectangles.
 
 Power-ups:
 ```python
@@ -700,11 +978,11 @@ No sounds for moving, firing or tapping.
 Full-screen game:
 ```
 +----------------- 480 ------------------+
-| Score        Level         Lives  | 32px HUD
+| SCORE (eyebrow + SG28)      lives  | 64px HUD
 +----------------------------------------+
 |                                        |
-|            GAME AREA                   | 448px
-|            480 x 448                   |
+|            GAME AREA                   | 416px
+|            480 x 416                   |
 |                                        |
 +----------------------------------------+
 ```
@@ -720,24 +998,14 @@ Grid game (2048, Tetris) — the screen is square, so put the HUD above the grid
 +----------------------------------------+
 ```
 
-App screen (lists, tools, readouts):
-```
-+----------------- 480 ------------------+
-| Title                          chip    | top band: title row
-+----------------------------------------+
-|   content card(s), full width          |
-|                                        |
-+----------------------------------------+
-|   controls / hint line                 | bottom band: follows H
-+----------------------------------------+
-```
+App screen (lists, tools, readouts): see "Layout" in "The gotchiOS look".
 
 Layout rules:
 - The top band (title, status) stays at the top; the bottom band (buttons, hints, page dots) is placed from `H`, not from the top.
 - Widths follow the screen: cards span `W - 2 * margin`, grids fit as many columns as they can.
 - A composition that sits mid-screen (a face, an empty-state message) stays together and is centred.
-- Keep a 16-20px margin from every edge. Make touch targets 44px or taller.
-- The panel is large and sharp: body text at size 1-2 (or `display.P16`), headings at size 3 (or `display.SG24` and up). Size 0 text is too small to read comfortably.
+- Keep a 16-20px margin from every edge. Make touch targets 48px or taller.
+- Text uses the typefaces, in the sizes under "Type". Nothing smaller than `P12`.
 
 ## Common mistakes
 
@@ -746,15 +1014,26 @@ Layout rules:
 | `import random` / `json` | Don't exist — use the workarounds above. `math` is fine |
 | Using `str()`, f-strings, `.format()`, `print()` | Use `"%d" % n` formatting |
 | Hardcoding 448x368 or 280x240 coordinates | This device is **480x480** — derive from `display.WIDTH`/`HEIGHT` |
-| Tilt / shake controls with `imu` | **No IMU** — values are always zero. Use touch |
+| A float given to `display.*` | `TypeError` — wrap positions, sizes and colour parts in `int()` |
+| A word in `SG72` or `SG36` | Those two fonts hold numbers only, so nothing is drawn. Use `SG28` or smaller |
+| `display.text()` (the 5x7 font) for interface text | Use `display.ftext` with the typefaces |
+| `display.circle_filled()` for dots, knobs, balls | Jagged — use `dot()` from the kit |
+| Own colours, a second accent, a coloured background | The kit's neutrals and ONE accent, on black |
+| Redrawing a screen that has not changed | Draw only when something changed, or while something is moving |
+| A value that jumps to its new place | Glide it: `shown += (target - shown) * 0.3` |
+| Animating by counting frames | Use the clock: `ease(time.ticks_diff(now, t0) / 400)` |
+| Steering with `imu.tilt()[1]` | It runs backwards (positive = left edge lower). Steer with `imu.accel()[0]` |
+| Shake or tilt as the only way to do something | Give it a tap that does the same |
 | Using buttons 3-4 | Only **Buttons 1 and 2** are wired |
-| A feature on `swipe_right` | Never reaches the app — the OS closes the app on it. Only a four-direction swipe game takes it over (see "Swipe games") |
-| Exit on `swipe_right` only | **Exit gesture is `swipe_left`** — always check it yourself |
-| Swipe game (2048, snake) with the normal `swipe_left` exit | Left and right swipes close it mid-game — use the `gesture()` wrapper and a ✕ button (see "Swipe games") |
-| Swipe game with no ✕ button | The player can never leave — the ✕ is the only exit there |
+| Exit on a swipe (`swipe_left` → `system.exit()`) | No gesture closes an app — the Back button does, by itself. Delete the check |
+| A ✕ close button, or a "swipe left to exit" hint | Not needed — Back closes the app. Hints say "Back" |
+| Avoiding `swipe_left` / `swipe_right` as controls | Every swipe belongs to the app — use all four |
+| `buttons.pressed(2)` as a control | Button 2 is Back and closes the app — read it only through `buttons.back()` |
+| Several screens, no `buttons.back()` | Back closes the whole app from a sub-screen — step one screen back instead |
+| `buttons.back()` with no `system.exit()` on the first screen | A tap can no longer close the app — always exit from the first screen |
 | Buttons as the only way to play, navigate or confirm | Touch must do everything; a button is an optional shortcut |
 | Waiting for `long_press` | Not produced on this device — time `touch.touching()` instead |
-| `touch.gesture()` inside a bare `try/except:` | Swallows the exit — catch `Exception` instead |
+| A bare `try/except:` in the main loop, or catching `SystemExit` | Swallows the OS's close — catch `Exception`, clean up in `finally` |
 | `rtc.now()` without checking `rtc.status()` | Raises `OSError` before the first time sync |
 | `buzzer.click()` for feedback | Silent here. gotchiOS does not click on taps |
 | `display.flush_rect(...)` | Doesn't exist — `display.flush()` the whole frame |
@@ -762,117 +1041,369 @@ Layout rules:
 | Forgot `gc.collect()` | Memory runs out in long sessions |
 | No `time.sleep_ms()` in loop | Starves the OS — minimum 33ms |
 | `audio.record()` in the frame loop | Blocking — use `audio.rec_start` + `rec_read_into` |
-| Left `http.server` / recorder / body running on exit | Stop them on both ways out (see "Cleaning up on exit") |
+| Left `http.server` / recorder / body running on exit | Put the main loop in `try` / `finally` (see "Cleaning up on exit") |
 | Using `camera` / `body` without checking | Check `available()` first and draw a "not connected" state |
 | Drawing a sprite stretched to the screen | Draw it at its own size, centred — short data raises `ValueError` |
 
 ## Template
+
+The smallest app in the gotchiOS look: the kit's colours, a header, one hero, a hint. Start here and add the kit helpers the app needs.
 
 ```python
 import display, touch, time, system, gc
 
 W = display.WIDTH
 H = display.HEIGHT
+c = display.color
+F = display
 
-BLACK = display.color(0, 0, 0)
-WHITE = display.color(255, 255, 255)
+# Neutrals: the same in every app.
+BG   = c(0, 0, 0)          # the screen. Pure black = pixels off
+SF2  = c(29, 32, 40)       # chips, tracks, anything raised
+TX1  = c(242, 244, 248)    # main text
+TX2  = c(154, 161, 175)    # labels
+TX3  = c(92, 99, 112)      # hints, disabled
+# This app's ONE accent: four lines from the accent table.
+ACC  = c(167, 139, 250)    # the accent
+ACS  = c(196, 181, 253)    # its soft end, for text on a tint
+
+def dot(x, y, r, col):                  # a smooth filled circle
+    display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
+
+def centred(y, s, font, col, trk=0):
+    display.ftext((W - display.fwidth(s, font, trk)) // 2, y, s, font, col, trk)
+
+def header(eyebrow, title, chip=None):  # the top of every screen
+    dot(24, 15, 3, ACC)
+    display.ftext(36, 9, eyebrow, F.P12, TX2, 26)
+    display.ftext(20, 38, title, F.SG24, TX1)
+    if chip:
+        w = display.fwidth(chip, F.P13) + 22
+        display.rrect(W - 20 - w, 40, w, 26, 13, SF2)
+        display.ftext(W - 9 - w, 45, chip, F.P13, TX2)
+
+count = 0
+shown = -1
 
 while True:
-    g = touch.gesture()
-    if g == 'swipe_left':
-        system.exit()
-    display.clear(BLACK)
-    t = "Hello"
-    display.ftext((W - display.fwidth(t, display.SG36)) // 2, H // 2 - 20, t, display.SG36, WHITE)
-    display.flush()
-    time.sleep_ms(100)
-    gc.collect()
+    g = touch.gesture()             # call it every frame: this is where Back closes the app
+    if g == 'press':
+        count += 1
+
+    if count != shown:              # a still screen is drawn only when it changes
+        shown = count
+        display.clear(BG)
+        header('HELLO', 'My app')
+        centred(170, '%d' % count, F.SG72, TX1)
+        centred(262, 'TAPS', F.P12, ACS, 26)
+        centred(H - 38, 'tap anywhere  \xb7  Back to leave', F.P13, TX3)
+        display.flush()
+    time.sleep_ms(33)
 ```
 
-## Example: game loop
+## Example: app screen
 
-Touch steers, a tap or Button 1 fires.
+A focus timer: the hero number in a ring with a glow, one primary button that gives under the finger, a ring that glides, and a screen that is drawn only while something moves or when something changed. Button 1 is a shortcut for the button.
 
 ```python
-import display, touch, buttons, audio, system, time, gc
+import display, touch, buttons, audio, time, system, gc, math
 
 W = display.WIDTH
 H = display.HEIGHT
 c = display.color
+F = display
 
-BK = c(0, 0, 0)
-WH = c(255, 255, 255)
+# Neutrals: the same in every app.
+BG   = c(0, 0, 0)          # the screen. Pure black = pixels off
+SF2  = c(29, 32, 40)       # chips, tracks, anything raised
+HAIR = c(42, 46, 56)       # 1px borders and dividers
+TX1  = c(242, 244, 248)    # main text
+TX2  = c(154, 161, 175)    # labels
+TX3  = c(92, 99, 112)      # hints, disabled
+OK   = c(52, 211, 153)     # status only
+# This app's ONE accent: four lines from the accent table.
+ACC  = c(251, 191, 36)     # amber: this app is about focus
+ACC2 = c(217, 119, 6)
+ONA  = BG
 
-def cw(size): return 6 * (size + 1)
-def cx(t, size): return max(0, (W - len(t) * cw(size)) // 2)
+def mix(a, b, t):                       # blend two colours: t = 0 is a, 256 is b
+    r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8
+    g = (((a >> 5) & 63) * (256 - t) + ((b >> 5) & 63) * t) >> 8
+    bl = ((a & 31) * (256 - t) + (b & 31) * t) >> 8
+    return (r << 11) | (g << 5) | bl
 
+def ease(t):                            # 0..1 in, 0..1 out: quick start, soft landing
+    t = 1.0 - min(1.0, max(0.0, t))
+    return 1.0 - t * t * t
+
+def dot(x, y, r, col):                  # a smooth filled circle
+    display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
+
+def glow(x, y, r, col):                 # soft halo on black. Draw it BEFORE what sits on it
+    for i in range(4):
+        dot(x, y, r - i * r // 5, mix(BG, col, 14 + i * 16))
+
+def centred(y, s, font, col, trk=0):
+    display.ftext((W - display.fwidth(s, font, trk)) // 2, y, s, font, col, trk)
+
+def hit(p, x, y, w, h):                 # is the finger on this box (with 8px of grace)?
+    return p and x - 8 <= p[0] < x + w + 8 and y - 8 <= p[1] < y + h + 8
+
+def header(eyebrow, title, chip=None):  # the top of every screen
+    dot(24, 15, 3, ACC)
+    display.ftext(36, 9, eyebrow, F.P12, TX2, 26)
+    display.ftext(20, 38, title, F.SG24, TX1)
+    if chip:
+        w = display.fwidth(chip, F.P13) + 22
+        display.rrect(W - 20 - w, 40, w, 26, 13, SF2)
+        display.ftext(W - 9 - w, 45, chip, F.P13, TX2)
+
+def button(x, y, w, h, label, down, kind=0):    # kind: 0 quiet, 1 primary, 2 tinted
+    if down:
+        x += 2; y += 2; w -= 4; h -= 4
+    r = min(18, h // 2)
+    col = TX1
+    if kind == 1:
+        display.rrect_grad(x, y, w, h, r, ACC, ACC2)
+        col = ONA
+    elif kind == 2:
+        display.rrect(x, y, w, h, r, mix(BG, ACC, 40))
+        display.rrect_line(x, y, w, h, r, mix(BG, ACC, 90))
+        col = ACS
+    else:
+        display.rrect(x, y, w, h, r, SF2 if down else SF1)
+        display.rrect_line(x, y, w, h, r, HAIR)
+    display.ftext(x + (w - display.fwidth(label, F.P16)) // 2,
+                  y + (h - display.fline(F.P16)) // 2, label, F.P16, col)
+
+def ring(x, y, r, th, frac, col):       # progress ring, frac 0..1, from the top. Clears its inside
+    dot(x, y, r, SF2)
+    dot(x, y, r - th, BG)
+    m = r - th // 2
+    n = int(19 * m / th)
+    for i in range(int(n * min(1.0, max(0.0, frac))) + 1):
+        a = i * 6.2832 / n - 1.5708
+        dot(x + int(math.cos(a) * m), y + int(math.sin(a) * m), th // 2, col)
+
+FOCUS = 25 * 60
+REST = 5 * 60
+BX, BY, BW, BH = 60, H - 104, W - 120, 52       # the one button
+CX, CY = W // 2, 218
+
+resting = False
+total = FOCUS
+left = FOCUS
+running = False
+rounds = 0
+tick = time.ticks_ms()
+t0 = tick               # when this phase appeared, for the ring's entrance
+shown = 0.0             # the ring as drawn: it glides towards the real value
+last = None
+prev1 = False
+fr = 0
+
+def next_phase():
+    global resting, total, left, running, rounds, t0, shown
+    if not resting:
+        rounds += 1
+    resting = not resting
+    total = REST if resting else FOCUS
+    left = total
+    running = False
+    t0 = time.ticks_ms()
+    shown = 0.0
+
+def draw(down, k):
+    col = OK if resting else ACC
+    display.clear(BG)
+    header('FOCUS', 'Break' if resting else 'Deep work', 'round %d' % (rounds + 1))
+    ring(CX, CY, 124, 12, shown * k, col)
+    glow(CX, CY, 92, col)
+    centred(CY - 46, '%02d:%02d' % (left // 60, left % 60), F.SG72, TX1)
+    centred(CY + 38, 'PAUSED' if not running else ('REST' if resting else 'FOCUS'), F.P12, TX2, 26)
+    button(BX, BY, BW, BH, 'Pause' if running else 'Start', down, 1)
+    centred(H - 38, 'swipe up: skip  \xb7  Back to leave', F.P13, TX3)
+    display.flush()
+
+while True:
+    g = touch.gesture()
+    p = touch.pos()
+    now = time.ticks_ms()
+    down = bool(hit(p, BX, BY, BW, BH))
+
+    b1 = buttons.pressed(1)             # shortcut: Button 1 does what the button does
+    if (g == 'press' and down) or (b1 and not prev1):
+        running = not running
+        tick = now
+    elif g == 'swipe_up':
+        next_phase()
+    prev1 = b1
+
+    if running and time.ticks_diff(now, tick) >= 1000:
+        tick += 1000
+        left -= 1
+        if left <= 0:
+            next_phase()
+            audio.tone(660, 180)        # a result, so it may sound
+            audio.tone(880, 260)
+
+    frac = 1.0 - left / total
+    shown += (frac - shown) * 0.3       # glide, do not jump
+    k = ease(time.ticks_diff(now, t0) / 600)
+    moving = k < 1.0 or abs(frac - shown) > 0.002
+    sig = (left, running, resting, down)
+    if moving or sig != last:           # draw while something moves, or when something changed
+        last = sig
+        draw(down, k)
+
+    fr += 1
+    if fr % 120 == 0:
+        gc.collect()
+    time.sleep_ms(33)
+```
+
+## Example: game
+
+Catch the falling stars. The paddle glides to the finger, a catch throws sparks, a miss shakes the screen, the score counts up, and the best score is kept.
+
+```python
+import display, touch, audio, time, system, gc, math
+
+W = display.WIDTH
+H = display.HEIGHT
+c = display.color
+F = display
+
+# Neutrals: the same in every app.
+BG   = c(0, 0, 0)          # the screen. Pure black = pixels off
+SF1  = c(20, 22, 28)       # cards
+SF2  = c(29, 32, 40)       # chips, tracks, anything raised
+HAIR = c(42, 46, 56)       # 1px borders and dividers
+TX1  = c(242, 244, 248)    # main text
+TX2  = c(154, 161, 175)    # labels
+TX3  = c(92, 99, 112)      # hints, disabled
+OK   = c(52, 211, 153)     # status only
+WARN = c(251, 191, 36)
+CRIT = c(248, 113, 113)
+# This app's ONE accent: four lines from the accent table.
+ACC  = c(56, 189, 248)     # sky
+ACC2 = c(2, 132, 199)
+ACS  = c(125, 211, 252)
+ONA  = BG
+
+def mix(a, b, t):                       # blend two colours: t = 0 is a, 256 is b
+    r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8
+    g = (((a >> 5) & 63) * (256 - t) + ((b >> 5) & 63) * t) >> 8
+    bl = ((a & 31) * (256 - t) + (b & 31) * t) >> 8
+    return (r << 11) | (g << 5) | bl
+
+def dot(x, y, r, col):                  # a smooth filled circle
+    display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
+
+def glow(x, y, r, col):                 # soft halo on black. Draw it BEFORE what sits on it
+    for i in range(4):
+        dot(x, y, r - i * r // 5, mix(BG, col, 14 + i * 16))
+
+def centred(y, s, font, col, trk=0):
+    display.ftext((W - display.fwidth(s, font, trk)) // 2, y, s, font, col, trk)
+
+def card(x, y, w, h):
+    display.rrect(x, y, w, h, 18, SF1)
+    display.rrect_line(x, y, w, h, 18, HAIR)
+
+_seed = time.ticks_us()
+def rand(n):
+    global _seed
+    _seed = (_seed * 1103515245 + 12345) & 0x7FFFFFFF
+    return (_seed >> 8) % n
+
+BEST = '/littlefs/config/catch_best.txt'
 best = 0
-s = system.readfile('/littlefs/config/mygame_best.txt')
+s = system.readfile(BEST)
 if s:
     try: best = int(s.strip())
     except Exception: pass
 
-_rs = time.ticks_us()
-def _rn():
-    global _rs
-    _rs = (_rs * 1103515245 + 12345) & 0x7FFFFFFF
-    return _rs
-def ri(a, b): return a + _rn() % (b - a + 1)
-
-_bp = False
-def btn_edge():
-    global _bp
-    cu = buttons.pressed(1)
-    hit = cu and not _bp
-    _bp = cu
-    return hit
-
+PY = H - 56             # the paddle's line
+px = W / 2
+stars = []              # [x, y, speed]
+parts = []              # sparks: [x, y, vx, vy, life, colour]
 score = 0
+shown = 0.0             # the score as drawn: it counts up
+lives = 3
+shake = 0
 alive = True
-player_x = W // 2
 fr = 0
+
+def burst(x, y, col):
+    for i in range(8):
+        a = rand(628) / 100.0
+        v = 2 + rand(40) / 10.0
+        parts.append([x, y, math.cos(a) * v, math.sin(a) * v, 9, col])
 
 while True:
     g = touch.gesture()
-    if g == 'swipe_left':
-        system.exit()
-
-    now = time.ticks_ms()
-    fire = btn_edge() or g == 'press'
+    p = touch.pos()
 
     if not alive:
-        display.clear(BK)
-        t = "GAME OVER"
-        display.text(cx(t, 3), H // 2 - 90, t, 3, c(255, 50, 50))
-        t = "Score: %d" % score
-        display.text(cx(t, 2), H // 2 - 20, t, 2, WH)
-        t = "Best: %d" % best
-        display.text(cx(t, 2), H // 2 + 20, t, 2, c(255, 220, 0))
-        t = "Tap to retry"
-        display.text(cx(t, 1), H - 70, t, 1, c(80, 80, 80))
+        display.clear(BG)
+        card(40, 130, W - 80, 220)
+        centred(156, 'GAME OVER', F.P12, TX2, 26)
+        centred(184, '%d' % score, F.SG72, TX1)
+        centred(290, 'best %d' % best, F.P16, ACS)
+        centred(H - 38, 'tap to play again  \xb7  Back to leave', F.P13, TX3)
         display.flush()
-        if fire:
-            score = 0; alive = True
+        if g == 'press':
+            score = 0; shown = 0.0; lives = 3; stars = []; parts = []; alive = True
         time.sleep_ms(33)
         continue
 
-    p = touch.pos()
+    # --- update ---
     if p:
-        player_x = p[0]
+        px += (p[0] - px) * 0.5                 # follow the finger, smoothly
+    if fr % max(8, 26 - score // 4) == 0:
+        stars.append([24 + rand(W - 48), 70.0, 4.0 + rand(30) / 10.0 + score * 0.05])
+    for st in stars[:]:
+        st[1] += st[2]
+        if st[1] > PY - 12 and abs(st[0] - px) < 54:
+            stars.remove(st)
+            score += 1
+            burst(st[0], PY - 8, ACC)
+        elif st[1] > H:
+            stars.remove(st)
+            lives -= 1
+            shake = 10
+            if lives <= 0:
+                alive = False
+                if score > best:
+                    best = score
+                    system.writefile(BEST, '%d' % best)
+                audio.tone(220, 180)            # once, on the result
+    shown += (score - shown) * 0.3
+    ox = oy = 0
+    if shake:                                   # a miss shakes the whole screen
+        ox = rand(shake * 2 + 1) - shake
+        oy = rand(shake * 2 + 1) - shake
+        shake -= 2
 
-    # --- Update ---
-    # game logic here; on death:
-    #     alive = False
-    #     if score > best:
-    #         best = score
-    #         system.writefile('/littlefs/config/mygame_best.txt', "%d" % best)
-    #     audio.tone(220, 180)
-
-    # --- Draw ---
-    display.clear(BK)
-    display.text(16, 10, "Score %d" % score, 1, WH)
-    display.rect_filled(player_x - 30, H - 40, 60, 12, WH)
-    # draw game here
+    # --- draw: everything is offset by (ox, oy) ---
+    display.clear(BG)
+    display.ftext(20 + ox, 12 + oy, 'SCORE', F.P12, TX2, 26)
+    display.ftext(20 + ox, 30 + oy, '%d' % int(shown + 0.5), F.SG28, TX1)
+    for i in range(3):
+        dot(W - 28 - i * 20 + ox, 40 + oy, 6, ACC if i < lives else SF2)
+    for st in stars:
+        x = int(st[0]) + ox
+        y = int(st[1]) + oy
+        glow(x, y, 20, WARN)                    # each star carries its own light
+        dot(x, y - 22, 3, mix(BG, WARN, 70))    # and a fading tail
+        dot(x, y - 13, 5, mix(BG, WARN, 140))
+        dot(x, y, 8, WARN)
+    for q in parts:
+        q[0] += q[2]; q[1] += q[3]; q[3] += 0.4; q[4] -= 1
+        dot(int(q[0]) + ox, int(q[1]) + oy, 2 + q[4] // 4, mix(BG, q[5], q[4] * 28))
+    parts = [q for q in parts if q[4] > 0][-24:]
+    display.rrect_grad(int(px) - 50 + ox, PY + oy, 100, 16, 8, ACS, ACC2)
     display.flush()
 
     fr += 1
@@ -881,62 +1412,82 @@ while True:
     time.sleep_ms(33)
 ```
 
-## Example: touch counter
+## Example: tilt
 
-Touch does everything; the two buttons are optional shortcuts for the same actions. Nothing is on `swipe_right`.
+A spirit level: the bubble floats to the high side as the device is tilted.
 
 ```python
-import display, touch, buttons, time, system
+import display, touch, imu, time, system, gc, math
 
 W = display.WIDTH
 H = display.HEIGHT
 c = display.color
+F = display
 
-BLACK = c(0, 0, 0)
-WHITE = c(242, 244, 248)
-GREEN = c(52, 211, 153)
-GRAY  = c(154, 161, 175)
-CARD  = c(20, 22, 28)
+# Neutrals: the same in every app.
+BG   = c(0, 0, 0)          # the screen. Pure black = pixels off
+HAIR = c(42, 46, 56)       # 1px borders and dividers
+TX1  = c(242, 244, 248)    # main text
+TX2  = c(154, 161, 175)    # labels
+TX3  = c(92, 99, 112)      # hints, disabled
+WARN = c(251, 191, 36)
+# This app's ONE accent: four lines from the accent table.
+ACC  = c(52, 211, 153)     # mint
+ACS  = c(110, 231, 183)
 
-def centred(y, text, font, col):
-    display.ftext((W - display.fwidth(text, font)) // 2, y, text, font, col)
+def mix(a, b, t):                       # blend two colours: t = 0 is a, 256 is b
+    r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8
+    g = (((a >> 5) & 63) * (256 - t) + ((b >> 5) & 63) * t) >> 8
+    bl = ((a & 31) * (256 - t) + (b & 31) * t) >> 8
+    return (r << 11) | (g << 5) | bl
 
-count = 0
-prev = [False, False]
+def dot(x, y, r, col):                  # a smooth filled circle
+    display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
 
-def draw():
-    display.clear(BLACK)
-    centred(28, "Counter", display.SG24, WHITE)
-    display.rrect(40, 110, W - 80, 200, 24, CARD)
-    centred(110 + (200 - display.fline(display.SG72)) // 2, "%d" % count, display.SG72, GREEN)
-    centred(H - 84, "tap: +1    swipe down: -1", display.P16, GRAY)
-    centred(H - 52, "swipe up: reset    swipe left: exit", display.P16, GRAY)
-    display.flush()
+def glow(x, y, r, col):                 # soft halo on black. Draw it BEFORE what sits on it
+    for i in range(4):
+        dot(x, y, r - i * r // 5, mix(BG, col, 14 + i * 16))
 
-draw()
+def centred(y, s, font, col, trk=0):
+    display.ftext((W - display.fwidth(s, font, trk)) // 2, y, s, font, col, trk)
+
+CX, CY, R = W // 2, 232, 150
+sx = sy = 0.0
+fr = 0
 
 while True:
-    g = touch.gesture()
-    if g == 'swipe_left':
-        system.exit()
+    touch.gesture()
+    ax, ay, az = imu.accel()
+    sx += (ax - sx) * 0.25              # smooth the sensor, or the bubble shivers
+    sy += (ay - sy) * 0.25
+    deg = math.sqrt(sx * sx + sy * sy) * 57.3
+    flat = deg < 1.5
+    col = ACC if flat else WARN
+    # ax grows as the right edge drops, ay as the bottom edge drops: a bubble
+    # floats the other way, towards the high side.
+    bx = CX - int(max(-1.0, min(1.0, sx * 2.5)) * (R - 34))
+    by = CY - int(max(-1.0, min(1.0, sy * 2.5)) * (R - 34))
 
-    changed = False
-    if g == 'press':
-        count += 1; changed = True
-    elif g == 'swipe_down':
-        count -= 1; changed = True
-    elif g == 'swipe_up':
-        count = 0; changed = True
+    display.clear(BG)
+    dot(24, 15, 3, col)
+    display.ftext(36, 9, 'LEVEL', F.P12, TX2, 26)
+    dot(CX, CY, R, HAIR)
+    dot(CX, CY, R - 2, BG)
+    glow(bx, by, 58, col)
+    display.rect_filled(CX - 44, CY, 88, 1, HAIR)
+    display.rect_filled(CX, CY - 44, 1, 88, HAIR)
+    dot(bx, by, 30, col)
+    dot(bx - 9, by - 10, 7, mix(col, TX1, 150))
+    s = '%.1f' % deg
+    w = display.fwidth(s, F.SG36)
+    display.ftext((W - w) // 2 - 6, H - 80, s, F.SG36, TX1)
+    display.ftext((W + w) // 2 - 2, H - 78, '\xb0', F.SG20, TX2)
+    centred(H - 34, 'LEVEL' if flat else 'TILT TO CENTRE', F.P12, ACS if flat else TX3, 26)
+    display.flush()
 
-    for i in (1, 2):                    # shortcuts: button 1 = +1, button 2 = -1
-        cur = buttons.pressed(i)
-        if cur and not prev[i - 1]:
-            count += 1 if i == 1 else -1
-            changed = True
-        prev[i - 1] = cur
-
-    if changed:
-        draw()
+    fr += 1
+    if fr % 60 == 0:
+        gc.collect()
     time.sleep_ms(33)
 ```
 
@@ -972,10 +1523,7 @@ fr = 0
 
 while True:
     now = time.ticks_ms()
-    g = touch.gesture()
-    if g == 'swipe_left':
-        camera.stop()
-        system.exit()
+    g = touch.gesture()         # Back closes the app; the OS turns the camera off
 
     cur = buttons.pressed(1)
     shoot = (cur and not prev) or g == 'press'
@@ -1002,7 +1550,7 @@ while True:
             if misses >= 3:             # pulled out, most likely
                 camera.stop()
                 live = False
-        centred(H - 56, "tap to shoot", display.P16, DIM)
+        centred(H - 56, "tap: shoot    Back: exit", display.P16, DIM)
     else:
         centred(H // 2 - 20, "No camera", display.SG24, FG)
         centred(H // 2 + 20, camera.status(), display.P16, DIM)
@@ -1024,12 +1572,43 @@ import display, touch, system, http, wifi, time, gc
 W = display.WIDTH
 H = display.HEIGHT
 c = display.color
+F = display
 
-BG  = c(0, 0, 0)
-FG  = c(240, 240, 240)
-DIM = c(150, 150, 150)
-GN  = c(120, 200, 130)
-RD  = c(232, 75, 74)
+# Neutrals: the same in every app.
+BG   = c(0, 0, 0)          # the screen. Pure black = pixels off
+SF1  = c(20, 22, 28)       # cards
+SF2  = c(29, 32, 40)       # chips, tracks, anything raised
+HAIR = c(42, 46, 56)       # 1px borders and dividers
+TX1  = c(242, 244, 248)    # main text
+TX2  = c(154, 161, 175)    # labels
+TX3  = c(92, 99, 112)      # hints, disabled
+OK   = c(52, 211, 153)     # status only
+WARN = c(251, 191, 36)
+CRIT = c(248, 113, 113)
+# This app's ONE accent: four lines from the accent table.
+ACC  = c(167, 139, 250)    # the accent
+ACC2 = c(124, 58, 237)     # its deep end, for gradients
+ACS  = c(196, 181, 253)    # its soft end, for text on a tint
+ONA  = TX1                 # text on an accent fill
+
+def dot(x, y, r, col):                  # a smooth filled circle
+    display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
+
+def centred(y, s, font, col, trk=0):
+    display.ftext((W - display.fwidth(s, font, trk)) // 2, y, s, font, col, trk)
+
+def header(eyebrow, title, chip=None):  # the top of every screen
+    dot(24, 15, 3, ACC)
+    display.ftext(36, 9, eyebrow, F.P12, TX2, 26)
+    display.ftext(20, 38, title, F.SG24, TX1)
+    if chip:
+        w = display.fwidth(chip, F.P13) + 22
+        display.rrect(W - 20 - w, 40, w, 26, 13, SF2)
+        display.ftext(W - 9 - w, 45, chip, F.P13, TX2)
+
+def card(x, y, w, h):
+    display.rrect(x, y, w, h, 18, SF1)
+    display.rrect_line(x, y, w, h, 18, HAIR)
 
 PORT = 8080
 hits = 0
@@ -1045,35 +1624,34 @@ def page_info(req):
     body = '{"device":"mosaico","hits":%d,"path":"%s"}' % (hits, req["path"])
     return (200, body.encode(), "application/json")
 
-def gesture():
-    try:
-        return touch.gesture()
-    except SystemExit:        # the OS is closing the app
-        http.server.stop()
-        system.exit()
-
 http.server.register("GET", "/", page_home)
 http.server.register("GET", "/api/info", page_info)
 http.server.start(PORT)
 
-while True:
-    g = gesture()
-    if g == 'swipe_left':
-        http.server.stop()
-        system.exit()
+last = None
 
-    ip = wifi.ip()
-    display.clear(BG)
-    display.text(16, 16, "HTTP SERVER", 2, FG)
-    if ip:
-        display.text(16, 80, "http://%s:%d/" % (ip, PORT), 1, GN)
-    else:
-        display.text(16, 80, "No WiFi", 1, RD)
-    display.text(16, 140, "GET  /            HTML", 1, DIM)
-    display.text(16, 170, "GET  /api/info    JSON", 1, DIM)
-    display.text(16, H - 60, "Hits: %d" % hits, 2, FG)
-    display.flush()
-
-    time.sleep_ms(100)
-    gc.collect()
+try:
+    while True:
+        touch.gesture()
+        ip = wifi.ip()
+        if (ip, hits) != last:              # a still screen: draw only on change
+            last = (ip, hits)
+            display.clear(BG)
+            header('SERVER', 'Web server', 'online' if ip else 'no WiFi')
+            card(16, 84, W - 32, 150)
+            display.ftext(34, 100, 'OPEN IN A BROWSER', F.P12, TX2, 26)
+            if ip:
+                display.ftext(34, 126, 'http://%s:%d/' % (ip, PORT), F.SG20, ACS)
+            else:
+                display.ftext(34, 126, 'Waiting for WiFi', F.SG20, WARN)
+            display.ftext(34, 170, 'GET  /            a page', F.M12, TX2)
+            display.ftext(34, 192, 'GET  /api/info    JSON', F.M12, TX2)
+            centred(268, '%d' % hits, F.SG72, TX1)
+            centred(360, 'REQUESTS SERVED', F.P12, TX2, 26)
+            centred(H - 38, 'Back to stop the server', F.P13, TX3)
+            display.flush()
+        time.sleep_ms(100)
+        gc.collect()
+finally:
+    http.server.stop()          # runs however the app ends
 ```
