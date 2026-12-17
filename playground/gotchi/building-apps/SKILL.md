@@ -499,7 +499,7 @@ touch.gesture()     # one-shot string, clears after read
 
 Gestures: "none", "press", "release", "swipe_up", "swipe_down", "swipe_left", "swipe_right"
 
-All four swipes belong to the app. None of them closes it — the Back button does (see CRITICAL RULE 1). There is no long-press gesture: to detect a hold, time `touch.touching()` with `time.ticks_ms()`.
+All four swipes belong to the app. None of them closes it — the Back button does (see CRITICAL RULE 1). **Every touch begins with `"press"`, a swipe too:** an app that acts on `"press"` and also on swipes does two things for one swipe. When a tap and a swipe mean different things, the tap is `"release"` (see "One gesture, one action"). There is no long-press gesture: to detect a hold, time `touch.touching()` with `time.ticks_ms()`.
 
 Touch coords come out of the panel in portrait space and are remapped by the driver, so `touch.pos()` matches `display` coordinates directly.
 
@@ -752,6 +752,50 @@ Files persist across reboots. Use `/littlefs/config/` for config data. Keep file
 
 ## Game patterns
 
+### One gesture, one action
+
+Every touch begins with a `'press'`. A touch that turns out to be a swipe then ends with `'swipe_...'`, and one that does not ends with `'release'`. So a game that turns a piece on `'press'` and moves it on a swipe turns it on every swipe as well: the player gets two actions for one gesture. Find the row that fits the app and listen only for what it names:
+
+| The app needs | Listen for | Never |
+|---|---|---|
+| One action, anywhere on the screen (flap, fire, next) | `'press'` — it is the fastest | |
+| A tap and swipes that mean different things (turn and move, pick and scroll) | the tap is `'release'`; the swipes are `'swipe_left'`, `'swipe_right'`, `'swipe_up'`, `'swipe_down'` | `'press'` — it fires at the start of every swipe too |
+| Something that follows the finger (a paddle, a cursor) | `touch.pos()` every frame | a tap or a swipe on the same screen: the finger is already busy |
+| On-screen keys: `key()`, `box()` | `'press'` together with `hit(touch.pos(), ...)` | a swipe that would start on the key |
+
+A tap and swipes together, for a falling-block or sliding game:
+```python
+g = touch.gesture()
+if g == 'swipe_left':
+    move(-1)
+elif g == 'swipe_right':
+    move(1)
+elif g == 'swipe_down':
+    drop()
+elif g == 'release':            # a tap: the finger came up without having swiped
+    turn()
+```
+
+**Tell the player.** A game with more than one control opens on a how-to screen: one line for each control, the gesture on the left and what it does on the right, and a `key()` to begin. During play the footer repeats them in a few words.
+
+```python
+HOW = (('SWIPE LEFT / RIGHT', 'MOVE'), ('TAP', 'TURN'), ('SWIPE DOWN', 'DROP'))
+
+def how_to(down):
+    display.clear(BG)
+    strip('BLOCKS', 'HOW TO PLAY', 'READY')
+    for i in range(len(HOW)):
+        y = 84 + i * 44
+        label(M, y, HOW[i][0], INK)
+        rlabel(y, HOW[i][1], SIG)
+        rule(y + 28)
+    rule(H - 126)
+    key(H - 110, 'START', down)
+    foot('')
+    display.flush()
+```
+
+When the how-to screen closes, the finger that pressed `START` is still down, and its `'release'` must not count as the first tap of the game. Wait it out once: `while touch.touching(): time.sleep_ms(20)`, then one `touch.gesture()` to clear it.
 ### Swipe games
 
 All four swipes reach the app and none of them closes it, so a swipe game (2048, snake, sliding puzzle, maze) reads them directly:
@@ -842,15 +886,37 @@ Full-screen game (Space Invaders, Flappy):
 +---------------------------------------+
 ```
 
-Grid game (2048, Tetris):
-```
-+---------------- 448 ------------------+
-|Score|   GRID AREA centered    | HI  |
-|     |   (compute from H-HUD)  |     |
-|     |                         |     |
-+---------------------------------------+
+Grid game (falling blocks, 2048, snake, a board). **Work the cell size out from the space; never choose it first.** A cell chosen first either pushes the last rows off the bottom of the screen or leaves the grid tiny.
+
+A grid that is square or wide goes under the HUD, inside the field (the screen is short, so this suits few rows):
+```python
+COLS, ROWS = 4, 4
+CELL = min((FX1 - FX0) // COLS, (FY1 - FY0) // ROWS)     # the biggest cell that lets the whole grid fit
+GX = (W - COLS * CELL) // 2                               # centred
+GY = FY0 + (FY1 - FY0 - ROWS * CELL) // 2
 ```
 
+A grid that is tall (more rows than columns) stands beside the HUD, not under it, so that it gets the whole height:
+```python
+COLS, ROWS = 10, 20
+CELL = min((W - 2 * M - 120) // COLS, (H - 2 * M) // ROWS)   # 120px at the left is kept for the score
+GX = W - M - COLS * CELL                                  # against the right margin
+GY = M + (H - 2 * M - ROWS * CELL) // 2
+# the HUD is a column at the left margin: label(M, 30, 'SCORE', INK), a small matrix under it, NEXT under that
+```
+
+Either way:
+```python
+def block(col, row, colour):                              # one cell, with a 1px gap round it
+    display.rrect(GX + col * CELL + 1, GY + row * CELL + 1, CELL - 2, CELL - 2, 3, colour)
+
+display.rect(GX - 2, GY - 2, COLS * CELL + 4, ROWS * CELL + 4, LOW)     # the grid's frame
+```
+
+- On this screen a 10 x 20 grid beside the HUD gets 15px cells, which is small: 10 x 16 gets 19px. A 4 x 4 grid under the HUD gets 56px cells.
+- The last row ends exactly at `GY + ROWS * CELL`, which is never below `H - M`. If a piece can be seen below the frame, the grid has more rows than were counted in `CELL`.
+- A cell smaller than 16px is hard to see and to follow: use fewer rows.
+- Settled cells are `INK` or `mix(BG, INK, 140)`, the moving piece is `SIG`, and where it will land is `mix(BG, SIG, 36)`.
 App screen (lists, tools, readouts): see "Layout" in "The gotchiOS look". Text follows "Type" there: labels in mono capitals, names in Space Grotesk.
 
 ## Common mistakes
@@ -889,6 +955,9 @@ App screen (lists, tools, readouts): see "Layout" in "The gotchiOS look". Text f
 | A position that jumps to its new place | Glide it: `x += (target - x) * 0.5` |
 | Animating by counting frames | Use the clock: `ease(time.ticks_diff(now, t0) / 400)` |
 | Shake or tilt as the only way to do something | Give it a tap that does the same |
+| `'press'` for the tap in an app that also uses swipes | Every swipe starts with a press, so both happen — the tap is `'release'` |
+| A grid whose cell size was picked first | Work `CELL` out from the space, so every row fits above `H - M` and no cell is tiny |
+| A game with several controls and no word about them | Open on a how-to screen, and repeat the controls in the footer |
 
 ## Template
 
