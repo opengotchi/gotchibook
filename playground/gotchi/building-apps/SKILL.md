@@ -75,21 +75,22 @@ Write MicroPython apps for a gotchi (Waveshare ESP32-S3-Touch-AMOLED-1.8 — SH8
 
 11. **Never use a bare `try: ... except:` in the main loop, and never catch `SystemExit`.** The OS closes an app by raising `SystemExit` — inside `touch.gesture()`, or inside the next `time.sleep_ms()` / `display.flush()` if the app is not reading gestures. A bare `except:` swallows it and the app cannot be closed. Catch `Exception` instead.
 
-12. **Follow the gotchiOS look.** Every app starts from the kit in the next section and uses its colours, typefaces and layout. No other palette, no 5x7 `display.text` for interface text, no jagged `display.circle_filled` where `dot()` belongs.
+12. **Follow the gotchiOS look.** Every app starts from the kit in the next section and uses its colours, typefaces and layout. Bone on black with ONE signal colour, numbers in `matrix()`, rules instead of boxes. No cards, no gradients, no glow, no 5x7 `display.text` for interface text.
 
-## The gotchiOS look — every app wears it
+## The gotchiOS look — an instrument, not an app
 
-gotchiOS has one visual language: the one its home screen and built-in apps use. An app that follows it looks like part of the device. It comes down to five ideas:
+A gotchiOS app looks like the face of a small instrument: a lab meter, a field recorder, a synth. It does not look like a phone app. There are no cards, no gradients, no glow and no pill-shaped buttons. It comes down to six ideas:
 
-1. **Black first.** The screen is pure black (`BG`); on this AMOLED black pixels are switched off. Content is light on black, and cards are only a little lighter than black. Never fill the screen with a bright or coloured background.
-2. **One accent.** An app has ONE accent colour and spends it on the one thing that matters on each screen: the ring round the main number, the primary button, the selected item. Everything else is the neutrals. `OK` / `WARN` / `CRIT` are for status, not decoration.
-3. **Type carries the screen.** One hero per screen (a big number or a short title), then quiet labels. Always the typefaces (`display.ftext`), never the 5x7 pixel font.
-4. **Round and smooth.** Cards, buttons, bars and circles are drawn with `display.rrect*`, which is anti-aliased. `display.circle_filled`, `display.circle` and `display.line` have jagged edges: draw circles with `dot()` from the kit, and keep `rect_filled` for 1px rules.
-5. **It moves.** A value glides to its new place, a pressed button gives way, things arrive with an ease. Nothing blinks and nothing jumps.
+1. **Black panel, bone ink.** The screen is pure black (`BG`); on this AMOLED black pixels are switched off. Text and lit cells are `INK`, a warm bone white, never a blue-white. Labels are `MID`. Structure (rules, unlit cells, empty ticks) is `LOW`.
+2. **One signal colour.** `SIG` marks what is live and what to press: the action slab, the lit ticks, the state word. If nothing is live, nothing is coloured. `GOOD` and `BAD` are for status only.
+3. **Numbers are dot-matrix.** The number the app is about is drawn with `matrix()`: lit cells, and the ghosts of the unlit ones behind them. It is the hero of the screen.
+4. **Lines, not boxes.** The screen is divided by hairline `rule()`s and held together by the margin `M`: things sit on the left margin or against the right one. No cards, no panels, no shadows. Corners are 4px at most.
+5. **Two voices.** Small mono capitals (`label()`) for everything the instrument says about itself: names of things, units, states, hints. Space Grotesk for what the user reads: a title, a name, a sentence.
+6. **It ticks.** Progress is counted in ticks and cells, the action inverts under the finger, and a screen powers on: cells warm up, rules draw themselves across. Nothing bounces, glows or fades softly.
 
 ### The kit — the top of every app
 
-Start every app with this block. The neutrals stay exactly as they are. Set the four accent lines from the accent table. Delete the helpers and colours the app does not use (files must stay under 15KB), and do not rename what is left. There is no `math` module, so `ring()` brings its own `sin_d()`.
+Start every app with this block. **Keep every colour line** (the helpers use them as defaults, so deleting one breaks the app) and set `SIG` from the signal table. Delete only the helpers (`def`s) the app never calls, and do not rename what is left. Keep `_H` and `DIG` whenever `matrix` stays. Files must stay under 15KB.
 
 ```python
 import display, touch, time, system, gc
@@ -98,23 +99,20 @@ W = display.WIDTH
 H = display.HEIGHT
 c = display.color
 F = display
+M = 24                         # the margin. Everything lines up on it
 
-# Neutrals: the same in every app.
-BG   = c(0, 0, 0)          # the screen. Pure black = pixels off
-SF1  = c(20, 22, 28)       # cards
-SF2  = c(29, 32, 40)       # chips, tracks, anything raised
-HAIR = c(42, 46, 56)       # 1px borders and dividers
-TX1  = c(242, 244, 248)    # main text
-TX2  = c(154, 161, 175)    # labels
-TX3  = c(92, 99, 112)      # hints, disabled
-OK   = c(52, 211, 153)     # status only
-WARN = c(251, 191, 36)
-CRIT = c(248, 113, 113)
-# This app's ONE accent: four lines from the accent table.
-ACC  = c(167, 139, 250)    # the accent
-ACC2 = c(124, 58, 237)     # its deep end, for gradients
-ACS  = c(196, 181, 253)    # its soft end, for text on a tint
-ONA  = TX1                 # text on an accent fill
+BG   = c(0, 0, 0)              # the panel. Pure black = pixels off
+INK  = c(236, 232, 220)        # bone white: text, lit cells
+MID  = c(128, 124, 114)        # labels, anything secondary
+LOW  = c(40, 39, 36)           # rules, unlit cells, empty ticks
+GOOD = c(150, 220, 110)        # status only
+BAD  = c(255, 70, 60)
+SIG  = c(255, 92, 28)          # this app's ONE signal colour (see the signal table)
+
+_H = ('3E5149453E' '00427F4000' '4261514946' '2141454B31' '1814127F10'     # 0 1 2 3 4
+      '2745454539' '3C4A494930' '0171090503' '3649494936' '064949291E'     # 5 6 7 8 9
+      '0036360000' '0060600000' '0808080808')                              # : . -
+DIG = bytes([int(_H[i:i + 2], 16) for i in range(0, 130, 2)])
 
 def mix(a, b, t):                       # blend two colours: t = 0 is a, 256 is b
     r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8
@@ -126,178 +124,158 @@ def ease(t):                            # 0..1 in, 0..1 out: quick start, soft l
     t = 1.0 - min(1.0, max(0.0, t))
     return 1.0 - t * t * t
 
-def dot(x, y, r, col):                  # a smooth filled circle
-    display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
-
-def glow(x, y, r, col):                 # soft halo on black. Draw it BEFORE what sits on it
-    for i in range(4):
-        dot(x, y, r - i * r // 5, mix(BG, col, 14 + i * 16))
-
-def centred(y, s, font, col, trk=0):
-    display.ftext((W - display.fwidth(s, font, trk)) // 2, y, s, font, col, trk)
-
 def hit(p, x, y, w, h):                 # is the finger on this box (with 8px of grace)?
     return p and x - 8 <= p[0] < x + w + 8 and y - 8 <= p[1] < y + h + 8
 
-def header(eyebrow, title, chip=None):  # the top of every screen
-    dot(24, 15, 3, ACC)
-    display.ftext(36, 9, eyebrow, F.P12, TX2, 26)
-    display.ftext(20, 38, title, F.SG24, TX1)
-    if chip:
-        w = display.fwidth(chip, F.P13) + 22
-        display.rrect(W - 20 - w, 40, w, 26, 13, SF2)
-        display.ftext(W - 9 - w, 45, chip, F.P13, TX2)
+def dot(x, y, r, col):                  # a smooth filled circle
+    display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
 
-def card(x, y, w, h):
-    display.rrect(x, y, w, h, 18, SF1)
-    display.rrect_line(x, y, w, h, 18, HAIR)
+def label(x, y, s, col=MID):            # small mono capitals. Returns the width drawn
+    return display.ftext(x, y, s, F.M12, col, 14)
 
-def button(x, y, w, h, label, down, kind=0):    # kind: 0 quiet, 1 primary, 2 tinted
+def rlabel(y, s, col=MID):              # the same, set against the right margin
+    display.ftext(W - M - display.fwidth(s, F.M12, 14), y, s, F.M12, col, 14)
+
+def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in from the left
+    display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
+
+def strip(name, note, right, col=MID):  # the top of every screen
+    x = M + label(M, 22, name, INK)
+    if note:
+        label(x + 12, 22, '/ ' + note)
+    rlabel(22, right, col)
+    rule(48)
+
+def matrix(x, y, text, s, on=INK, off=LOW):     # dot-matrix numerals: 0-9 : . -   s = cell pitch, 6 to 18
+    d = s - (1 if s < 8 else 2 if s < 12 else 3)
+    for ch in text:
+        g = '0123456789:.-'.find(ch)
+        for i in ((1, 2, 3) if g in (10, 11) else (0, 1, 2, 3, 4)):
+            bits = DIG[g * 5 + i] if g >= 0 else 0
+            for j in range(7):
+                display.rrect(x, y + j * s, d, d, d // 4, on if bits & (1 << j) else off)
+            x += s
+        x += s
+
+def mwidth(text, s):                    # how wide matrix() will draw
+    n = -1
+    for ch in text:
+        n += 4 if ch in ':.' else 6
+    return n * s
+
+def slab(y, text, down, note='TAP'):    # THE action: a block of signal colour. It inverts under the finger
+    display.rrect(M, y, W - 2 * M, 60, 4, INK if down else SIG)
+    display.ftext(M + 20, y + 20, text, F.SG20, BG, 30)
+    display.ftext(W - M - 20 - display.fwidth(note, F.M12, 14), y + 24, note, F.M12, BG, 14)
+
+def box(x, y, w, h, text, down=False):  # a quieter action: an outline that fills under the finger
     if down:
-        x += 2; y += 2; w -= 4; h -= 4
-    r = min(18, h // 2)
-    col = TX1
-    if kind == 1:
-        display.rrect_grad(x, y, w, h, r, ACC, ACC2)
-        col = ONA
-    elif kind == 2:
-        display.rrect(x, y, w, h, r, mix(BG, ACC, 40))
-        display.rrect_line(x, y, w, h, r, mix(BG, ACC, 90))
-        col = ACS
+        display.rrect(x, y, w, h, 4, INK)
     else:
-        display.rrect(x, y, w, h, r, SF2 if down else SF1)
-        display.rrect_line(x, y, w, h, r, HAIR)
-    display.ftext(x + (w - display.fwidth(label, F.P16)) // 2,
-                  y + (h - display.fline(F.P16)) // 2, label, F.P16, col)
+        display.rrect_line(x, y, w, h, 4, MID)
+    display.ftext(x + (w - display.fwidth(text, F.M12, 14)) // 2, y + (h - 17) // 2, text, F.M12, BG if down else INK, 14)
 
-def bar(x, y, w, frac, col):            # progress bar, frac 0..1
-    display.rrect(x, y, w, 8, 4, SF2)
-    f = int(w * min(1.0, max(0.0, frac)))
-    if f >= 8:
-        display.rrect(x, y, f, 8, 4, col)
-
-def sin_d(d):                           # sine of an angle in degrees (there is no math module)
-    d %= 360
-    s = 1.0
-    if d > 180:
-        d -= 180
-        s = -1.0
-    p = d * (180 - d)
-    return s * 4.0 * p / (40500 - p)
-
-def ring(x, y, r, th, frac, col):       # progress ring, frac 0..1, from the top. Clears its inside
-    dot(x, y, r, SF2)
-    dot(x, y, r - th, BG)
-    m = r - th // 2
-    n = int(19 * m / th)
-    for i in range(int(n * min(1.0, max(0.0, frac))) + 1):
-        a = i * 360.0 / n
-        dot(x + int(sin_d(a) * m), y - int(sin_d(a + 90) * m), th // 2, col)
+def ruler(y, n, done, col=SIG):         # progress as n ticks, `done` of them lit. Every fifth is tall
+    step = (W - 2 * M - 3) / max(1, n - 1)
+    for i in range(n):
+        h = 22 if i % 5 == 0 else 12
+        display.rect_filled(M + int(i * step), y + 22 - h, 3, h, col if i < done else LOW)
 ```
 
-### The accent — pick ONE, by what the app is about
+### The signal — pick ONE, by what the app is about
 
-| Accent | For | `ACC` | `ACC2` | `ACS` | `ONA` |
-|---|---|---|---|---|---|
-| violet | the default: tools, AI, music, anything else | `c(167, 139, 250)` | `c(124, 58, 237)` | `c(196, 181, 253)` | `TX1` |
-| sky | weather, water, time, travel, calm | `c(56, 189, 248)` | `c(2, 132, 199)` | `c(125, 211, 252)` | `BG` |
-| mint | health, habits, money, growth | `c(52, 211, 153)` | `c(5, 150, 105)` | `c(110, 231, 183)` | `BG` |
-| amber | focus, timers, energy, food | `c(251, 191, 36)` | `c(217, 119, 6)` | `c(252, 211, 77)` | `BG` |
-| coral | heart, alerts, action games | `c(248, 113, 113)` | `c(220, 38, 38)` | `c(252, 165, 165)` | `TX1` |
-| pink | pets, social, fun | `c(244, 114, 182)` | `c(219, 39, 119)` | `c(249, 168, 212)` | `TX1` |
+| Signal | For | `SIG` |
+|---|---|---|
+| tangerine | the default: timers, tools, anything else | `c(255, 92, 28)` |
+| lime | games, health, habits, anything that says "go" | `c(196, 255, 60)` |
+| cyan | weather, water, sensors, calm | `c(70, 210, 255)` |
+| magenta | music, social, pets, play | `c(255, 70, 150)` |
+| yellow | alerts, energy, money | `c(255, 214, 10)` |
 
-- A tint of the accent is `mix(BG, ACC, 40)` for the fill and `mix(BG, ACC, 90)` for its border, with `ACS` text on it. `button(..., kind=2)` does this.
-- A game may colour its pieces with the status colours and the other accents' `ACC` values (rows of bricks, kinds of enemy). Its score, buttons and menus still use the one accent.
-- Do not invent colours outside this section. Dark saturated colours shimmer on this panel, and a second accent makes the screen look like a demo.
+- Text on a block of `SIG` is always `BG`.
+- A dimmer signal, for trails and ghosts, is `mix(BG, SIG, 96)`; dimmer still, `mix(BG, SIG, 36)`.
+- A game's pieces are `INK` and `SIG` only. Different kinds of piece differ by shape or by brightness (`mix(BG, INK, 140)`), not by hue.
+- Do not invent colours outside this section. No second signal colour, no `display.rrect_grad`, no coloured background.
 
 ### Type
 
-| Role | Font | Line height | Colour |
-|---|---|---|---|
-| Hero number | `F.SG72` (**digits and `:` only**) | 93 | `TX1` |
-| Big number | `F.SG36` (**digits, space and `: . + - A P M` only**) | 47 | `TX1` |
-| Big word, score | `F.SG28` | 37 | `TX1` |
-| Screen title | `F.SG24`, at (20, 38) | 32 | `TX1` |
-| Card headline | `F.SG20` or `F.SG18` | 26 / 24 | `TX1` |
-| Body, button label | `F.P16` | 22 | `TX1`, or `TX2` for secondary |
-| Chip, caption, hint | `F.P13` | 18 | `TX2`; hints `TX3` |
-| Eyebrow: the small spaced-out label | `F.P12`, UPPERCASE, track `26` | 17 | `TX2`, or `ACS` |
-| Codes, addresses | `F.M12` | 17 | `TX2` or `ACS` |
+| Role | How | Colour |
+|---|---|---|
+| Hero number | `matrix(x, y, text, s)` with s from 12 to 18 | `INK` cells on `LOW` ghosts |
+| Small number: a score, a count | `matrix()` with s 6 to 8 | the same |
+| Title, name, row text | `F.SG24`. `F.SG28` for one big word, `F.SG20` in a tight row | `INK`; `MID` when inactive |
+| Sentence, explanation | `F.P16` | `MID`, or `INK` |
+| Label: name of the screen, unit, state, hint, index | `label()` — `F.M12`, UPPERCASE | `MID`; `INK` for the screen's name; `SIG` for a live state |
+| The word on the slab | done by `slab()` — `F.SG20`, UPPERCASE | `BG` |
 
-- **`SG72` and `SG36` hold numbers only.** A letter in them is not drawn at all: `"Hello"` in `SG36` leaves the screen empty, and a `-` in `SG72` disappears. For a big word use `SG28`.
-- One hero per screen. If two things are big, neither is.
-- Lines of text must not touch. `y` is the top of a line and the line is as tall as the table says (`display.fline(font)`), so the next thing starts at least that far below. An `SG72` digit is about 43 wide: `88:88` is 193.
-- Sentence case for titles and buttons ("Deep work", "Start"). UPPERCASE only for eyebrows.
-- Join the parts of a hint with a middle dot: `'tap: start  \xb7  Back to leave'`.
+- **`matrix()` draws only `0-9 : . -`.** Give it numbers of a fixed width with their leading zeros, as an instrument shows them: `'%02d:%02d'`, `'%03d'`, `'%04.1f'`.
+- At pitch `s` a digit is 5 cells wide with one cell between digits, and 7 cells tall: `'25:00'` at s 14 is 378 wide (`mwidth()` tells) and 98 tall.
+- Labels are one or two words, in capitals. A key and what it does are written with two spaces between: `'SWIPE UP  SKIP'`, `'BACK  LEAVE'`. Rows are numbered `'01'`, `'02'`.
+- Line heights, for adding up: `SG28` 37, `SG24` 32, `SG20` 26, `P16` 22, `M12` 17. `y` is the top of a line, so the next thing starts at least that far below.
+- No hero number in a typeface: `SG72` and `SG36` are not part of this look.
 
 ### Layout
 
 ```
-y 0    +----------------------------------------+
-       | o EYEBROW                              |  header(): dot (24,15), eyebrow (36,9)
-       | Title                         ( chip ) |  title (20,38), chip at the right
-y 76   +----------------------------------------+
-       |                                        |
-       |     one hero, or a stack of cards      |  text from x 20, cards from x 16
-       |                                        |
-       +----------------------------------------+
-       |           [  main button  ]            |  centre line H - 76, 48-52 tall
-       |         hint line, P13, TX3            |  y = H - 38
-y 368  +----------------------------------------+
+y 22    NAME / NOTE                        STATE    strip(): labels, with a rule at y 48
+y 48    ----------------------------------------
+        the hero: matrix(), centred
+        what explains it: ruler(), labels, rows
+H-142   ----------------------------------------    rule()
+H-118   [ ACTION                            TAP ]   slab(): 60 tall, margin to margin
+H-36    SWIPE UP  SKIP               BACK  LEAVE    footer labels
 ```
 
-- Positions and sizes are multiples of 4. Text sits 20 from the sides, cards 16, and cards are `W - 32` wide.
-- Cards: radius 18, 16-18 of padding inside, 8-12 between them. A tile in a grid: radius 16.
-- Touch targets are 48 or taller, and wide: the full row or half of it. A fingertip covers about 90px here, so no small buttons side by side.
-- One primary (`kind=1`) button per screen. Other actions are quiet buttons or swipes.
-- **Add the heights up before drawing.** The screen is wide and short: between the header (ends at y 76) and the main button (starts near H - 104) there are only about 180px. An `SG72` number takes 93 of them, a `ring()` of r 84 takes 168, three list rows of 56 take 168. A hero number and a big picture do not both fit: put an `SG36` number inside the ring, or drop the button and let a tap anywhere do its job. Use the width instead: two cards side by side, a number on the left and its picture on the right.
-- **Nothing overlaps.** Text does not sit on the edge of a card, a number does not touch a button, and a `glow()` stays clear of cards and buttons. Leave 12 or more between blocks.
-- Keep the four corners clear for 24px, and place the bottom rows from `H`, not from the top.
-- A full-screen game has no header: an eyebrow and an `SG28` score top-left, lives top-right, and the rest is the game.
+- Everything starts at the left margin `M` or ends at the right one, `W - M`. Only the hero matrix is centred.
+- Zones are separated by `rule()`, with 16 or more of air on each side of it. Text never crosses a rule and nothing overlaps.
+- One `slab()` per screen: the one action. Anything else is a `box()` or a gesture named in the footer.
+- **Add the heights up before drawing.** Between the strip's rule (y 48) and the rule above the slab (H - 142) there are only about 178px: the screen is wide and short. A hero matrix at s 12 takes 84 of them, a ruler with its labels 50, a list row 56. Three rows fill it. A hero and a list do not both fit one above the other: use the width, with a small matrix (s 8 or 10) on the margin beside a title, or drop the slab and let a tap on a row do its job.
+- A list row is 56 tall: its number as a `label()` at the margin, its name in `SG24` from x 72, its state against the right margin, and a `rule()` along its bottom.
+- Touch targets are 48 or taller and as wide as the screen allows.
+- A game has no strip: `'SCORE'` and a small matrix top-left, lives as square cells top-right, a rule at y 96, and the rest is the field.
 
 ### Parts
 
 | Part | Recipe |
 |---|---|
-| Stat card | `card(x, y, w, 96)`, eyebrow `P12` `TX2` at (x+16, y+14), value `SG28` at (x+16, y+38). Two fit side by side: each `(W - 40) // 2` wide |
-| List row | `card()` 56 tall, label `P16` at x+18, value right-aligned in `TX2`. The selected row is filled `mix(BG, ACC, 40)` with `ACS` text |
-| Chip | 26 tall, radius 13, `SF2`, `P13` `TX2` text 11 from each side. A status chip is `mix(BG, OK, 40)` with `OK` text |
-| Toggle | pill 52 x 30, radius 15: `SF2` when off, `ACC` when on. Knob `dot(..., 11, TX1)` that glides across |
-| Page dots | at y = H - 58: the current page a 14 x 5 `ACC` bar (radius 2), the others `dot(..., 2, TX3)` |
-| Progress | `bar()` in a card, `ring()` round the hero |
-| Nothing-here state | one `SG20` line in `TX1`, one `P13` line in `TX2` under it, centred. No icon needed |
+| Row state | done: `display.rrect(W - M - 44, y + 16, 44, 28, 4, SIG)` with `'OK'` on it in `BG`. Not done: the same box as `display.rrect_line(..., MID)` |
+| Choice between two or three | `box()`es side by side; the chosen one is drawn `down` |
+| Value with its unit | the matrix, then the unit as a label level with its top: `label(x + mwidth(t, s) + 14, y, 'DEG')` |
+| Progress | `ruler(y, n, done)` for things that can be counted (minutes, steps, items), with a label at each end. For a smooth value use 26 to 41 ticks |
+| Segments: lives, levels, steps | a row of cells: `display.rrect(x + i * 18, y, 12, 12, 2, SIG if i < n else LOW)` |
+| State word | the right-hand label of `strip()`: `SIG` when live, `GOOD` or `BAD` for a result, `MID` when idle |
+| Second readings | right-aligned labels with a sign and fixed decimals: `rlabel(y, 'X %+.2f' % v)` |
+| Nothing-here state | the strip, then one `SG24` line at the margin and a `P16` line in `MID` under it. No icon |
 
 ### Motion
 
 The screen redraws about 10 times a second. So:
 
-- **Animate by the clock, never by counting frames:** `k = ease(time.ticks_diff(now, t0) / 400)` runs 0 to 1 over 400 ms at any frame rate.
-- **Glide every value that changes** (a score, a bar, a ring, a position): each frame `shown += (target - shown) * 0.3`, and draw `shown`.
-- **Arrive:** new content rises 16px while it fades in: draw at `y + int((1 - k) * 16)` in `mix(BG, col, int(k * 256))`. There is no opacity on this screen; fading on black is mixing the colour with `BG`.
-- **Stagger** a list so its rows arrive 60 ms apart: `k = ease((ms - i * 60) / 300)`.
-- **Press:** pass `down = hit(touch.pos(), ...)` to `button()` and it gives way under the finger.
-- Small moves take 250-350 ms, a screen arriving 400-600 ms. Anything under 200 ms is a single frame, which is a jump.
-- Celebrate results only (a goal reached, a level cleared): a burst of sparks and one chime.
-- Never: blinking text, full-screen flashes, or more than two things moving at once on an app screen.
+- **Animate by the clock, never by counting frames:** `k = ease(time.ticks_diff(now, t0) / 500)` runs 0 to 1 over half a second at any frame rate.
+- **Power on.** When a screen appears, over about half a second: the cells warm up (`matrix(..., mix(LOW, INK, int(k * 256)))`), the rules draw across (`rule(y, k)`), the ticks light in order (`int(done * k)`).
+- **Press is invert.** `slab()` and `box()` take `down = hit(touch.pos(), ...)` and flip to `INK` under the finger. Nothing shrinks and nothing has a shadow.
+- **Numbers step, positions glide.** A number changes in whole steps; one that has far to go counts through quickly: `shown += max(1, (target - shown) // 3)`. A thing that moves (a paddle to the finger, a bubble to the tilt) glides: `x += (target - x) * 0.5`.
+- **One lamp.** A live state may pulse once a second and nothing else may: `SIG if (now // 500) % 2 else mix(BG, SIG, 110)` for the state word.
+- In a game a hit throws square sparks and a miss shakes the screen.
+- Never: a screen fading in or out, a bounce, a glow, blinking text.
 
-### Signature moves — give each app one or two
+### Signature moves — every app uses the first two
 
 | Move | How |
 |---|---|
-| Hero in a ring | `ring()` of r 84 round an `SG36` number, with `glow()` inside it (see "Example: app screen") |
-| Glow | `glow(x, y, r, ACC)` behind the hero or under a game piece. It is solid, so draw it first. One or two per screen, r up to 80 |
-| Gradient | `display.rrect_grad(x, y, w, h, r, ACC, ACC2)`: the primary button, a paddle, a knob. Never the whole screen |
-| Count-up | glide the number: `'%d' % int(shown + 0.5)` |
-| Sparks | on a hit or a win, 8 dots fly out and fade (see `burst()` in "Example: game") |
-| Shake | on a miss, offset everything drawn by a small random `(ox, oy)` that dies away in 5 frames |
-| Tilt | let the picture lean with the device: with `sx` the smoothed `imu.accel()[0]`, `ox = int(sx * 14)` shifts a background layer one way and the foreground the other |
+| Ghost cells | `matrix()` always draws the unlit cells in `LOW`. Never pass `off=BG` |
+| Leading zeros and indices | `'03'`, `'007'`, `'ROUND 02'`, rows numbered `'01'` |
+| Ruler | time and progress as ticks, with `'00'` and the total labelled under its ends |
+| Invert on press | the slab turns bone white under the finger |
+| Power-on | see Motion |
+| Ghost trail | a moving piece leaves two dimmer copies behind it, in `mix(BG, SIG, 96)` and `mix(BG, SIG, 36)` |
+| Crosshair | anything measured on two axes (a tilt, a position) sits on hairlines with a tick every 20px |
 
 ### Drawing budget
 
-- **A still screen is drawn only when something changed** (see the Template). Games and running animations draw every frame. This is what makes the small battery last.
-- Per frame: one `display.clear`, up to about 120 small shapes, at most 24 sparks, one or two glows.
-- Costly: circles with r over 80, and `rrect_grad` or a translucent `rrect_a` over a large area. Never a full-screen `rrect_a` or `rrect_grad` every frame.
-- A translucent fill over black looks the same as a solid fill in `mix(BG, col, alpha)` and costs far less: use `mix`. A translucent `rrect_a` circle also shows a faint line down its middle, so build halos with `glow()`.
+- **A still screen is drawn only when something changed** (see the Template). Games and a screen that is powering on draw every frame. This is what makes the small battery last.
+- A matrix digit is 35 small shapes, so a five-character hero is about 150. One hero matrix and one small one per screen; about 250 small shapes a frame in all.
+- No translucent `display.rrect_a` and no `display.rrect_grad`: this look does not use them, and over a large area they are the slowest things to draw.
 - A heavy frame makes the app deaf: a quick tap that starts and ends inside one long frame is never seen.
 
 ## Quick API
@@ -731,7 +709,7 @@ def cos_deg(deg): return _SIN[(deg + 90) % 360]
 # Usage: x = cx + cos_deg(angle) * radius // 1024
 ```
 
-For drawing, the kit's `sin_d(degrees)` is shorter: it returns a float, and the cosine is `sin_d(d + 90)`. A float square root needs no module: `x ** 0.5`.
+A float square root needs no module: `x ** 0.5`.
 
 Square root (integer):
 ```python
@@ -785,11 +763,11 @@ The player leaves with the Back button. No wrapper around `touch.gesture()`, no 
 What makes a game feel alive here costs a few lines each. "Example: game" has all of them:
 
 - The player's piece **glides** to the finger instead of snapping to it: `px += (p[0] - px) * 0.5`.
-- A hit throws **sparks** in the colour of what was hit. A miss **shakes** the screen.
-- The score **counts up**, and the thing to watch carries a `glow()`.
-- Moving pieces leave a **tail**: two or three smaller, dimmer `dot()`s behind them, in `mix(BG, col, 70)`.
-- Game over is a `card()` with the score as the hero, the best under it, and "tap to play again".
-- Pieces are `dot()`s and rounded `display.rrect()`s in the accent and status colours, on black. No 5x7 text and no plain white rectangles.
+- A hit throws square **sparks**. A miss **shakes** the screen.
+- Moving pieces leave a **ghost trail**: two dimmer copies behind them, in `mix(BG, SIG, 96)` and `mix(BG, SIG, 36)`.
+- The score is a small `matrix()` with leading zeros, and lives are square cells.
+- Game over is the score as a big `matrix()`, the best as the state word, and a slab that says `AGAIN`.
+- Pieces are small rounded squares (`display.rrect(x, y, 16, 16, 3, col)`) and `dot()`s, in `INK` and `SIG` only, on black.
 
 Power-ups (proven on Breakout, Snake, Space Invaders):
 ```python
@@ -842,11 +820,11 @@ audio.volume(60)         # set once at startup
 Full-screen game (Space Invaders, Flappy):
 ```
 +---------------- 448 ------------------+
-| SCORE (eyebrow + SG28)     lives  | 64px HUD
+| SCORE + small matrix       lives  | 96px HUD
 +---------------------------------------+
 |                                       |
-|           GAME AREA                   | 304px
-|           448 x 304                   |
+|           GAME AREA                   | 272px
+|           448 x 272                   |
 |                                       |
 +---------------------------------------+
 ```
@@ -860,7 +838,7 @@ Grid game (2048, Tetris):
 +---------------------------------------+
 ```
 
-App screen (lists, tools, readouts): see "Layout" in "The gotchiOS look". Text uses the typefaces, in the sizes under "Type"; nothing smaller than `P12`.
+App screen (lists, tools, readouts): see "Layout" in "The gotchiOS look". Text follows "Type" there: labels in mono capitals, names in Space Grotesk.
 
 ## Common mistakes
 
@@ -888,16 +866,18 @@ App screen (lists, tools, readouts): see "Layout" in "The gotchiOS look". Text u
 | A word in `SG72` or `SG36` | Those two fonts hold numbers only, so nothing is drawn. Use `SG28` or smaller |
 | `display.text()` (the 5x7 font) for interface text | Use `display.ftext` with the typefaces |
 | `display.circle_filled()` for dots, knobs, balls | Jagged — use `dot()` from the kit |
-| Own colours, a second accent, a coloured background | The kit's neutrals and ONE accent, on black |
-| Laying a screen out as if it were tall | Only about 180px sit between the header and the button — add the heights up |
+| A card, a gradient, a glow, a pill button, a second colour | Not this look: bone on black, ONE signal colour, rules instead of boxes |
+| The main number drawn in a typeface | Draw it with `matrix()`, ghost cells and leading zeros included |
+| Deleting a colour line from the kit | The helpers use them as defaults — keep all of them, delete only unused `def`s |
+| Laying a screen out as if it were tall | Only about 178px sit between the strip and the slab — add the heights up |
 | Redrawing a screen that has not changed | Draw only when something changed, or while something is moving |
-| A value that jumps to its new place | Glide it: `shown += (target - shown) * 0.3` |
+| A position that jumps to its new place | Glide it: `x += (target - x) * 0.5` |
 | Animating by counting frames | Use the clock: `ease(time.ticks_diff(now, t0) / 400)` |
 | Shake or tilt as the only way to do something | Give it a tap that does the same |
 
 ## Template
 
-The smallest app in the gotchiOS look: the kit's colours, a header, one hero, a hint. Start here and add the kit helpers the app needs.
+The smallest app in the gotchiOS look: the strip, one matrix number, a rule, the footer. Start here and add the kit helpers the app needs.
 
 ```python
 import display, touch, time, system, gc
@@ -906,31 +886,53 @@ W = display.WIDTH
 H = display.HEIGHT
 c = display.color
 F = display
+M = 24                         # the margin. Everything lines up on it
 
-# Neutrals: the same in every app.
-BG   = c(0, 0, 0)          # the screen. Pure black = pixels off
-SF2  = c(29, 32, 40)       # chips, tracks, anything raised
-TX1  = c(242, 244, 248)    # main text
-TX2  = c(154, 161, 175)    # labels
-TX3  = c(92, 99, 112)      # hints, disabled
-# This app's ONE accent: four lines from the accent table.
-ACC  = c(167, 139, 250)    # the accent
-ACS  = c(196, 181, 253)    # its soft end, for text on a tint
+BG   = c(0, 0, 0)              # the panel. Pure black = pixels off
+INK  = c(236, 232, 220)        # bone white: text, lit cells
+MID  = c(128, 124, 114)        # labels, anything secondary
+LOW  = c(40, 39, 36)           # rules, unlit cells, empty ticks
+GOOD = c(150, 220, 110)        # status only
+BAD  = c(255, 70, 60)
+SIG  = c(255, 92, 28)          # this app's ONE signal colour (see the signal table)
 
-def dot(x, y, r, col):                  # a smooth filled circle
-    display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
+_H = ('3E5149453E' '00427F4000' '4261514946' '2141454B31' '1814127F10'     # 0 1 2 3 4
+      '2745454539' '3C4A494930' '0171090503' '3649494936' '064949291E'     # 5 6 7 8 9
+      '0036360000' '0060600000' '0808080808')                              # : . -
+DIG = bytes([int(_H[i:i + 2], 16) for i in range(0, 130, 2)])
 
-def centred(y, s, font, col, trk=0):
-    display.ftext((W - display.fwidth(s, font, trk)) // 2, y, s, font, col, trk)
+def label(x, y, s, col=MID):            # small mono capitals. Returns the width drawn
+    return display.ftext(x, y, s, F.M12, col, 14)
 
-def header(eyebrow, title, chip=None):  # the top of every screen
-    dot(24, 15, 3, ACC)
-    display.ftext(36, 9, eyebrow, F.P12, TX2, 26)
-    display.ftext(20, 38, title, F.SG24, TX1)
-    if chip:
-        w = display.fwidth(chip, F.P13) + 22
-        display.rrect(W - 20 - w, 40, w, 26, 13, SF2)
-        display.ftext(W - 9 - w, 45, chip, F.P13, TX2)
+def rlabel(y, s, col=MID):              # the same, set against the right margin
+    display.ftext(W - M - display.fwidth(s, F.M12, 14), y, s, F.M12, col, 14)
+
+def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in from the left
+    display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
+
+def strip(name, note, right, col=MID):  # the top of every screen
+    x = M + label(M, 22, name, INK)
+    if note:
+        label(x + 12, 22, '/ ' + note)
+    rlabel(22, right, col)
+    rule(48)
+
+def matrix(x, y, text, s, on=INK, off=LOW):     # dot-matrix numerals: 0-9 : . -   s = cell pitch, 6 to 18
+    d = s - (1 if s < 8 else 2 if s < 12 else 3)
+    for ch in text:
+        g = '0123456789:.-'.find(ch)
+        for i in ((1, 2, 3) if g in (10, 11) else (0, 1, 2, 3, 4)):
+            bits = DIG[g * 5 + i] if g >= 0 else 0
+            for j in range(7):
+                display.rrect(x, y + j * s, d, d, d // 4, on if bits & (1 << j) else off)
+            x += s
+        x += s
+
+def mwidth(text, s):                    # how wide matrix() will draw
+    n = -1
+    for ch in text:
+        n += 4 if ch in ':.' else 6
+    return n * s
 
 count = 0
 shown = -1
@@ -943,17 +945,19 @@ while True:
     if count != shown:              # a still screen is drawn only when it changes
         shown = count
         display.clear(BG)
-        header('HELLO', 'My app')
-        centred(116, '%d' % count, F.SG72, TX1)
-        centred(220, 'TAPS', F.P12, ACS, 26)
-        centred(H - 38, 'tap anywhere  \xb7  Back to leave', F.P13, TX3)
+        strip('COUNTER', 'TAPS', 'READY')
+        t = '%02d' % count
+        matrix((W - mwidth(t, 16)) // 2, 86, t, 16)
+        rule(H - 62)
+        label(M, H - 36, 'TAP  COUNT')
+        rlabel(H - 36, 'BACK  LEAVE')
         display.flush()
     time.sleep_ms(33)
 ```
 
 ## Example: app screen
 
-A focus timer: the number in a ring with a glow, one primary button that gives under the finger, a ring that glides, and a screen that is drawn only while something moves or when something changed. Touch does everything; the Back button closes it.
+A focus timer: the time as the hero matrix, a ruler with one tick a minute, one slab that inverts under the finger, and a screen that powers on and is then drawn only when something changed. Touch does everything; the Back button closes it.
 
 ```python
 import display, touch, buzzer, time, system, gc
@@ -962,19 +966,20 @@ W = display.WIDTH
 H = display.HEIGHT
 c = display.color
 F = display
+M = 24                         # the margin. Everything lines up on it
 
-# Neutrals: the same in every app.
-BG   = c(0, 0, 0)          # the screen. Pure black = pixels off
-SF2  = c(29, 32, 40)       # chips, tracks, anything raised
-HAIR = c(42, 46, 56)       # 1px borders and dividers
-TX1  = c(242, 244, 248)    # main text
-TX2  = c(154, 161, 175)    # labels
-TX3  = c(92, 99, 112)      # hints, disabled
-OK   = c(52, 211, 153)     # status only
-# This app's ONE accent: four lines from the accent table.
-ACC  = c(251, 191, 36)     # amber: this app is about focus
-ACC2 = c(217, 119, 6)
-ONA  = BG
+BG   = c(0, 0, 0)              # the panel. Pure black = pixels off
+INK  = c(236, 232, 220)        # bone white: text, lit cells
+MID  = c(128, 124, 114)        # labels, anything secondary
+LOW  = c(40, 39, 36)           # rules, unlit cells, empty ticks
+GOOD = c(150, 220, 110)        # status only
+BAD  = c(255, 70, 60)
+SIG  = c(255, 92, 28)          # this app's ONE signal colour (see the signal table)
+
+_H = ('3E5149453E' '00427F4000' '4261514946' '2141454B31' '1814127F10'     # 0 1 2 3 4
+      '2745454539' '3C4A494930' '0171090503' '3649494936' '064949291E'     # 5 6 7 8 9
+      '0036360000' '0060600000' '0808080808')                              # : . -
+DIG = bytes([int(_H[i:i + 2], 16) for i in range(0, 130, 2)])
 
 def mix(a, b, t):                       # blend two colours: t = 0 is a, 256 is b
     r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8
@@ -986,68 +991,56 @@ def ease(t):                            # 0..1 in, 0..1 out: quick start, soft l
     t = 1.0 - min(1.0, max(0.0, t))
     return 1.0 - t * t * t
 
-def dot(x, y, r, col):                  # a smooth filled circle
-    display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
-
-def glow(x, y, r, col):                 # soft halo on black. Draw it BEFORE what sits on it
-    for i in range(4):
-        dot(x, y, r - i * r // 5, mix(BG, col, 14 + i * 16))
-
-def centred(y, s, font, col, trk=0):
-    display.ftext((W - display.fwidth(s, font, trk)) // 2, y, s, font, col, trk)
-
 def hit(p, x, y, w, h):                 # is the finger on this box (with 8px of grace)?
     return p and x - 8 <= p[0] < x + w + 8 and y - 8 <= p[1] < y + h + 8
 
-def header(eyebrow, title, chip=None):  # the top of every screen
-    dot(24, 15, 3, ACC)
-    display.ftext(36, 9, eyebrow, F.P12, TX2, 26)
-    display.ftext(20, 38, title, F.SG24, TX1)
-    if chip:
-        w = display.fwidth(chip, F.P13) + 22
-        display.rrect(W - 20 - w, 40, w, 26, 13, SF2)
-        display.ftext(W - 9 - w, 45, chip, F.P13, TX2)
+def label(x, y, s, col=MID):            # small mono capitals. Returns the width drawn
+    return display.ftext(x, y, s, F.M12, col, 14)
 
-def button(x, y, w, h, label, down, kind=0):    # kind: 0 quiet, 1 primary, 2 tinted
-    if down:
-        x += 2; y += 2; w -= 4; h -= 4
-    r = min(18, h // 2)
-    col = TX1
-    if kind == 1:
-        display.rrect_grad(x, y, w, h, r, ACC, ACC2)
-        col = ONA
-    elif kind == 2:
-        display.rrect(x, y, w, h, r, mix(BG, ACC, 40))
-        display.rrect_line(x, y, w, h, r, mix(BG, ACC, 90))
-        col = ACS
-    else:
-        display.rrect(x, y, w, h, r, SF2 if down else SF1)
-        display.rrect_line(x, y, w, h, r, HAIR)
-    display.ftext(x + (w - display.fwidth(label, F.P16)) // 2,
-                  y + (h - display.fline(F.P16)) // 2, label, F.P16, col)
+def rlabel(y, s, col=MID):              # the same, set against the right margin
+    display.ftext(W - M - display.fwidth(s, F.M12, 14), y, s, F.M12, col, 14)
 
-def sin_d(d):                           # sine of an angle in degrees (there is no math module)
-    d %= 360
-    s = 1.0
-    if d > 180:
-        d -= 180
-        s = -1.0
-    p = d * (180 - d)
-    return s * 4.0 * p / (40500 - p)
+def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in from the left
+    display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
-def ring(x, y, r, th, frac, col):       # progress ring, frac 0..1, from the top. Clears its inside
-    dot(x, y, r, SF2)
-    dot(x, y, r - th, BG)
-    m = r - th // 2
-    n = int(19 * m / th)
-    for i in range(int(n * min(1.0, max(0.0, frac))) + 1):
-        a = i * 360.0 / n
-        dot(x + int(sin_d(a) * m), y - int(sin_d(a + 90) * m), th // 2, col)
+def strip(name, note, right, col=MID):  # the top of every screen
+    x = M + label(M, 22, name, INK)
+    if note:
+        label(x + 12, 22, '/ ' + note)
+    rlabel(22, right, col)
+    rule(48)
+
+def matrix(x, y, text, s, on=INK, off=LOW):     # dot-matrix numerals: 0-9 : . -   s = cell pitch, 6 to 18
+    d = s - (1 if s < 8 else 2 if s < 12 else 3)
+    for ch in text:
+        g = '0123456789:.-'.find(ch)
+        for i in ((1, 2, 3) if g in (10, 11) else (0, 1, 2, 3, 4)):
+            bits = DIG[g * 5 + i] if g >= 0 else 0
+            for j in range(7):
+                display.rrect(x, y + j * s, d, d, d // 4, on if bits & (1 << j) else off)
+            x += s
+        x += s
+
+def mwidth(text, s):                    # how wide matrix() will draw
+    n = -1
+    for ch in text:
+        n += 4 if ch in ':.' else 6
+    return n * s
+
+def slab(y, text, down, note='TAP'):    # THE action: a block of signal colour. It inverts under the finger
+    display.rrect(M, y, W - 2 * M, 60, 4, INK if down else SIG)
+    display.ftext(M + 20, y + 20, text, F.SG20, BG, 30)
+    display.ftext(W - M - 20 - display.fwidth(note, F.M12, 14), y + 24, note, F.M12, BG, 14)
+
+def ruler(y, n, done, col=SIG):         # progress as n ticks, `done` of them lit. Every fifth is tall
+    step = (W - 2 * M - 3) / max(1, n - 1)
+    for i in range(n):
+        h = 22 if i % 5 == 0 else 12
+        display.rect_filled(M + int(i * step), y + 22 - h, 3, h, col if i < done else LOW)
 
 FOCUS = 25 * 60
 REST = 5 * 60
-BX, BY, BW, BH = 60, H - 104, W - 120, 52       # the one button
-CX, CY = W // 2, 168                            # the ring: 84 down to 252
+SY = H - 118                    # the slab
 
 resting = False
 total = FOCUS
@@ -1055,13 +1048,12 @@ left = FOCUS
 running = False
 rounds = 0
 tick = time.ticks_ms()
-t0 = tick               # when this phase appeared, for the ring's entrance
-shown = 0.0             # the ring as drawn: it glides towards the real value
+t0 = tick                       # when this phase appeared: the screen powers on from here
 last = None
 fr = 0
 
 def next_phase():
-    global resting, total, left, running, rounds, t0, shown
+    global resting, total, left, running, rounds, t0
     if not resting:
         rounds += 1
     resting = not resting
@@ -1069,25 +1061,29 @@ def next_phase():
     left = total
     running = False
     t0 = time.ticks_ms()
-    shown = 0.0
 
 def draw(down, k):
-    col = OK if resting else ACC
+    col = GOOD if resting else SIG
     display.clear(BG)
-    header('FOCUS', 'Break' if resting else 'Deep work', 'round %d' % (rounds + 1))
-    ring(CX, CY, 84, 10, shown * k, col)
-    glow(CX, CY, 58, col)
-    centred(CY - 30, '%02d:%02d' % (left // 60, left % 60), F.SG36, TX1)
-    centred(CY + 22, 'PAUSED' if not running else ('REST' if resting else 'FOCUS'), F.P12, TX2, 26)
-    button(BX, BY, BW, BH, 'Pause' if running else 'Start', down, 1)
-    centred(H - 38, 'swipe up: skip  \xb7  Back to leave', F.P13, TX3)
+    strip('BREAK' if resting else 'FOCUS', 'ROUND %02d' % (rounds + 1),
+          'RUNNING' if running else 'PAUSED', col if running else MID)
+    t = '%02d:%02d' % (left // 60, left % 60)
+    matrix((W - mwidth(t, 12)) // 2, 66, t, 12, mix(LOW, INK, int(k * 256)))   # the cells warm up
+    mins = total // 60
+    ruler(166, mins + 1, int(((total - left + 59) // 60) * k), col)             # one tick a minute
+    label(M, 196, '00')
+    rlabel(196, '%02d MIN' % mins)
+    rule(H - 142, k)                                                            # the rule draws itself in
+    slab(SY, 'PAUSE' if running else 'START', down)
+    label(M, H - 36, 'SWIPE UP  SKIP')
+    rlabel(H - 36, 'BACK  LEAVE')
     display.flush()
 
 while True:
     g = touch.gesture()
     p = touch.pos()
     now = time.ticks_ms()
-    down = bool(hit(p, BX, BY, BW, BH))
+    down = bool(hit(p, M, SY, W - 2 * M, 60))
 
     if g == 'press' and down:
         running = not running
@@ -1102,12 +1098,9 @@ while True:
             next_phase()
             buzzer.tone(880, 40)        # a result, so it may sound
 
-    frac = 1.0 - left / total
-    shown += (frac - shown) * 0.3       # glide, do not jump
-    k = ease(time.ticks_diff(now, t0) / 600)
-    moving = k < 1.0 or abs(frac - shown) > 0.002
+    k = ease(time.ticks_diff(now, t0) / 500)
     sig = (left, running, resting, down)
-    if moving or sig != last:           # draw while something moves, or when something changed
+    if k < 1.0 or sig != last:          # draw while it powers on, or when something changed
         last = sig
         draw(down, k)
 
@@ -1119,7 +1112,7 @@ while True:
 
 ## Example: game
 
-Catch the falling stars. The paddle glides to the finger (or tilt steers it when no finger is down), a catch throws sparks, a miss shakes the screen, the score counts up, and the best score is kept.
+Catch the falling cells. The paddle glides to the finger (or tilt steers it when no finger is down), each cell drags a ghost trail, a catch throws sparks, a miss shakes the screen, and the best score is kept.
 
 ```python
 import display, touch, imu, audio, time, system, gc
@@ -1128,23 +1121,20 @@ W = display.WIDTH
 H = display.HEIGHT
 c = display.color
 F = display
+M = 24                         # the margin. Everything lines up on it
 
-# Neutrals: the same in every app.
-BG   = c(0, 0, 0)          # the screen. Pure black = pixels off
-SF1  = c(20, 22, 28)       # cards
-SF2  = c(29, 32, 40)       # chips, tracks, anything raised
-HAIR = c(42, 46, 56)       # 1px borders and dividers
-TX1  = c(242, 244, 248)    # main text
-TX2  = c(154, 161, 175)    # labels
-TX3  = c(92, 99, 112)      # hints, disabled
-OK   = c(52, 211, 153)     # status only
-WARN = c(251, 191, 36)
-CRIT = c(248, 113, 113)
-# This app's ONE accent: four lines from the accent table.
-ACC  = c(56, 189, 248)     # sky
-ACC2 = c(2, 132, 199)
-ACS  = c(125, 211, 252)
-ONA  = BG
+BG   = c(0, 0, 0)              # the panel. Pure black = pixels off
+INK  = c(236, 232, 220)        # bone white: text, lit cells
+MID  = c(128, 124, 114)        # labels, anything secondary
+LOW  = c(40, 39, 36)           # rules, unlit cells, empty ticks
+GOOD = c(150, 220, 110)        # status only
+BAD  = c(255, 70, 60)
+SIG  = c(196, 255, 60)         # lime
+
+_H = ('3E5149453E' '00427F4000' '4261514946' '2141454B31' '1814127F10'     # 0 1 2 3 4
+      '2745454539' '3C4A494930' '0171090503' '3649494936' '064949291E'     # 5 6 7 8 9
+      '0036360000' '0060600000' '0808080808')                              # : . -
+DIG = bytes([int(_H[i:i + 2], 16) for i in range(0, 130, 2)])
 
 def mix(a, b, t):                       # blend two colours: t = 0 is a, 256 is b
     r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8
@@ -1152,28 +1142,43 @@ def mix(a, b, t):                       # blend two colours: t = 0 is a, 256 is 
     bl = ((a & 31) * (256 - t) + (b & 31) * t) >> 8
     return (r << 11) | (g << 5) | bl
 
-def dot(x, y, r, col):                  # a smooth filled circle
-    display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
+def label(x, y, s, col=MID):            # small mono capitals. Returns the width drawn
+    return display.ftext(x, y, s, F.M12, col, 14)
 
-def glow(x, y, r, col):                 # soft halo on black. Draw it BEFORE what sits on it
-    for i in range(4):
-        dot(x, y, r - i * r // 5, mix(BG, col, 14 + i * 16))
+def rlabel(y, s, col=MID):              # the same, set against the right margin
+    display.ftext(W - M - display.fwidth(s, F.M12, 14), y, s, F.M12, col, 14)
 
-def centred(y, s, font, col, trk=0):
-    display.ftext((W - display.fwidth(s, font, trk)) // 2, y, s, font, col, trk)
+def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in from the left
+    display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
-def card(x, y, w, h):
-    display.rrect(x, y, w, h, 18, SF1)
-    display.rrect_line(x, y, w, h, 18, HAIR)
+def strip(name, note, right, col=MID):  # the top of every screen
+    x = M + label(M, 22, name, INK)
+    if note:
+        label(x + 12, 22, '/ ' + note)
+    rlabel(22, right, col)
+    rule(48)
 
-def sin_d(d):                           # sine of an angle in degrees (there is no math module)
-    d %= 360
-    s = 1.0
-    if d > 180:
-        d -= 180
-        s = -1.0
-    p = d * (180 - d)
-    return s * 4.0 * p / (40500 - p)
+def matrix(x, y, text, s, on=INK, off=LOW):     # dot-matrix numerals: 0-9 : . -   s = cell pitch, 6 to 18
+    d = s - (1 if s < 8 else 2 if s < 12 else 3)
+    for ch in text:
+        g = '0123456789:.-'.find(ch)
+        for i in ((1, 2, 3) if g in (10, 11) else (0, 1, 2, 3, 4)):
+            bits = DIG[g * 5 + i] if g >= 0 else 0
+            for j in range(7):
+                display.rrect(x, y + j * s, d, d, d // 4, on if bits & (1 << j) else off)
+            x += s
+        x += s
+
+def mwidth(text, s):                    # how wide matrix() will draw
+    n = -1
+    for ch in text:
+        n += 4 if ch in ':.' else 6
+    return n * s
+
+def slab(y, text, down, note='TAP'):    # THE action: a block of signal colour. It inverts under the finger
+    display.rrect(M, y, W - 2 * M, 60, 4, INK if down else SIG)
+    display.ftext(M + 20, y + 20, text, F.SG20, BG, 30)
+    display.ftext(W - M - 20 - display.fwidth(note, F.M12, 14), y + 24, note, F.M12, BG, 14)
 
 _seed = time.ticks_us()
 def rand(n):
@@ -1188,23 +1193,20 @@ if s:
     try: best = int(s.strip())
     except Exception: pass
 
-PY = H - 48             # the paddle's line
+PY = H - 40                 # the paddle's line
 px = W / 2
-sx = 0.0                # the tilt, smoothed
-stars = []              # [x, y, speed]
-parts = []              # sparks: [x, y, vx, vy, life, colour]
+sx = 0.0                    # the tilt, smoothed
+drops = []                  # [x, y, speed]
+parts = []                  # sparks: [x, y, vx, vy, life]
 score = 0
-shown = 0.0             # the score as drawn: it counts up
 lives = 3
 shake = 0
 alive = True
 fr = 0
 
-def burst(x, y, col):
+def burst(x, y):
     for i in range(8):
-        a = rand(360)
-        v = 2 + rand(40) / 10.0
-        parts.append([x, y, sin_d(a + 90) * v, sin_d(a) * v, 9, col])
+        parts.append([x, y, (rand(90) - 45) / 8.0, -rand(60) / 10.0, 9])
 
 while True:
     g = touch.gesture()
@@ -1212,14 +1214,15 @@ while True:
 
     if not alive:
         display.clear(BG)
-        card(40, 76, W - 80, 200)
-        centred(96, 'GAME OVER', F.P12, TX2, 26)
-        centred(120, '%d' % score, F.SG72, TX1)
-        centred(228, 'best %d' % best, F.P16, ACS)
-        centred(H - 38, 'tap to play again  \xb7  Back to leave', F.P13, TX3)
+        strip('GAME OVER', '', 'BEST %03d' % best)
+        t = '%03d' % score
+        matrix((W - mwidth(t, 16)) // 2, 78, t, 16)
+        rule(H - 142)
+        slab(H - 118, 'AGAIN', bool(p))
+        rlabel(H - 36, 'BACK  LEAVE')
         display.flush()
         if g == 'press':
-            score = 0; shown = 0.0; lives = 3; stars = []; parts = []; alive = True
+            score = 0; lives = 3; drops = []; parts = []; alive = True
         time.sleep_ms(33)
         continue
 
@@ -1228,17 +1231,17 @@ while True:
         px += (p[0] - px) * 0.5                 # follow the finger, smoothly
     else:
         sx += (imu.accel()[0] - sx) * 0.3       # no finger down: tilt steers
-        px = max(50, min(W - 50, px + sx * 24))
+        px = max(M + 48, min(W - M - 48, px + sx * 24))
     if fr % max(8, 26 - score // 4) == 0:
-        stars.append([24 + rand(W - 48), 70.0, 3.5 + rand(30) / 10.0 + score * 0.05])
-    for st in stars[:]:
-        st[1] += st[2]
-        if st[1] > PY - 12 and abs(st[0] - px) < 54:
-            stars.remove(st)
+        drops.append([M + rand(W - 2 * M - 16), 100.0, 4.0 + rand(30) / 10.0 + score * 0.05])
+    for d in drops[:]:
+        d[1] += d[2]
+        if d[1] > PY - 16 and abs(d[0] + 8 - px) < 56:
+            drops.remove(d)
             score += 1
-            burst(st[0], PY - 8, ACC)
-        elif st[1] > H:
-            stars.remove(st)
+            burst(d[0] + 8, PY - 6)
+        elif d[1] > H:
+            drops.remove(d)
             lives -= 1
             shake = 10
             if lives <= 0:
@@ -1247,7 +1250,6 @@ while True:
                     best = score
                     system.writefile(BEST, '%d' % best)
                 audio.tone(220, 180)            # once, on the result
-    shown += (score - shown) * 0.3
     ox = oy = 0
     if shake:                                   # a miss shakes the whole screen
         ox = rand(shake * 2 + 1) - shake
@@ -1256,22 +1258,22 @@ while True:
 
     # --- draw: everything is offset by (ox, oy) ---
     display.clear(BG)
-    display.ftext(20 + ox, 12 + oy, 'SCORE', F.P12, TX2, 26)
-    display.ftext(20 + ox, 30 + oy, '%d' % int(shown + 0.5), F.SG28, TX1)
+    label(M + ox, 22 + oy, 'SCORE', INK)
+    matrix(M + ox, 44 + oy, '%03d' % score, 6)
     for i in range(3):
-        dot(W - 28 - i * 20 + ox, 40 + oy, 6, ACC if i < lives else SF2)
-    for st in stars:
-        x = int(st[0]) + ox
-        y = int(st[1]) + oy
-        glow(x, y, 20, WARN)                    # each star carries its own light
-        dot(x, y - 22, 3, mix(BG, WARN, 70))    # and a fading tail
-        dot(x, y - 13, 5, mix(BG, WARN, 140))
-        dot(x, y, 8, WARN)
+        display.rrect(W - M - 12 - i * 18 + ox, 22 + oy, 12, 12, 2, SIG if i < lives else LOW)
+    display.rect_filled(M + ox, 96 + oy, W - 2 * M, 1, LOW)
+    for d in drops:
+        x = int(d[0]) + ox
+        y = int(d[1]) + oy
+        display.rrect(x, y - 36, 16, 16, 3, mix(BG, SIG, 36))    # two ghosts behind it
+        display.rrect(x, y - 18, 16, 16, 3, mix(BG, SIG, 96))
+        display.rrect(x, y, 16, 16, 3, SIG)
     for q in parts:
-        q[0] += q[2]; q[1] += q[3]; q[3] += 0.4; q[4] -= 1
-        dot(int(q[0]) + ox, int(q[1]) + oy, 2 + q[4] // 4, mix(BG, q[5], q[4] * 28))
+        q[0] += q[2]; q[1] += q[3]; q[3] += 0.5; q[4] -= 1
+        display.rect_filled(int(q[0]) + ox, int(q[1]) + oy, 4, 4, mix(BG, INK, q[4] * 28))
     parts = [q for q in parts if q[4] > 0][-24:]
-    display.rrect_grad(int(px) - 50 + ox, PY + oy, 100, 16, 8, ACS, ACC2)
+    display.rrect(int(px) - 48 + ox, PY + oy, 96, 12, 3, INK)
     display.flush()
 
     fr += 1
@@ -1289,42 +1291,53 @@ W = display.WIDTH
 H = display.HEIGHT
 c = display.color
 F = display
+M = 24                         # the margin. Everything lines up on it
 
-# Neutrals: the same in every app.
-BG   = c(0, 0, 0)          # the screen. Pure black = pixels off
-SF1  = c(20, 22, 28)       # cards
-SF2  = c(29, 32, 40)       # chips, tracks, anything raised
-HAIR = c(42, 46, 56)       # 1px borders and dividers
-TX1  = c(242, 244, 248)    # main text
-TX2  = c(154, 161, 175)    # labels
-TX3  = c(92, 99, 112)      # hints, disabled
-OK   = c(52, 211, 153)     # status only
-WARN = c(251, 191, 36)
-CRIT = c(248, 113, 113)
-# This app's ONE accent: four lines from the accent table.
-ACC  = c(167, 139, 250)    # the accent
-ACC2 = c(124, 58, 237)     # its deep end, for gradients
-ACS  = c(196, 181, 253)    # its soft end, for text on a tint
-ONA  = TX1                 # text on an accent fill
+BG   = c(0, 0, 0)              # the panel. Pure black = pixels off
+INK  = c(236, 232, 220)        # bone white: text, lit cells
+MID  = c(128, 124, 114)        # labels, anything secondary
+LOW  = c(40, 39, 36)           # rules, unlit cells, empty ticks
+GOOD = c(150, 220, 110)        # status only
+BAD  = c(255, 70, 60)
+SIG  = c(255, 92, 28)          # this app's ONE signal colour (see the signal table)
 
-def dot(x, y, r, col):                  # a smooth filled circle
-    display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
+_H = ('3E5149453E' '00427F4000' '4261514946' '2141454B31' '1814127F10'     # 0 1 2 3 4
+      '2745454539' '3C4A494930' '0171090503' '3649494936' '064949291E'     # 5 6 7 8 9
+      '0036360000' '0060600000' '0808080808')                              # : . -
+DIG = bytes([int(_H[i:i + 2], 16) for i in range(0, 130, 2)])
 
-def centred(y, s, font, col, trk=0):
-    display.ftext((W - display.fwidth(s, font, trk)) // 2, y, s, font, col, trk)
+def label(x, y, s, col=MID):            # small mono capitals. Returns the width drawn
+    return display.ftext(x, y, s, F.M12, col, 14)
 
-def header(eyebrow, title, chip=None):  # the top of every screen
-    dot(24, 15, 3, ACC)
-    display.ftext(36, 9, eyebrow, F.P12, TX2, 26)
-    display.ftext(20, 38, title, F.SG24, TX1)
-    if chip:
-        w = display.fwidth(chip, F.P13) + 22
-        display.rrect(W - 20 - w, 40, w, 26, 13, SF2)
-        display.ftext(W - 9 - w, 45, chip, F.P13, TX2)
+def rlabel(y, s, col=MID):              # the same, set against the right margin
+    display.ftext(W - M - display.fwidth(s, F.M12, 14), y, s, F.M12, col, 14)
 
-def card(x, y, w, h):
-    display.rrect(x, y, w, h, 18, SF1)
-    display.rrect_line(x, y, w, h, 18, HAIR)
+def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in from the left
+    display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
+
+def strip(name, note, right, col=MID):  # the top of every screen
+    x = M + label(M, 22, name, INK)
+    if note:
+        label(x + 12, 22, '/ ' + note)
+    rlabel(22, right, col)
+    rule(48)
+
+def matrix(x, y, text, s, on=INK, off=LOW):     # dot-matrix numerals: 0-9 : . -   s = cell pitch, 6 to 18
+    d = s - (1 if s < 8 else 2 if s < 12 else 3)
+    for ch in text:
+        g = '0123456789:.-'.find(ch)
+        for i in ((1, 2, 3) if g in (10, 11) else (0, 1, 2, 3, 4)):
+            bits = DIG[g * 5 + i] if g >= 0 else 0
+            for j in range(7):
+                display.rrect(x, y + j * s, d, d, d // 4, on if bits & (1 << j) else off)
+            x += s
+        x += s
+
+def mwidth(text, s):                    # how wide matrix() will draw
+    n = -1
+    for ch in text:
+        n += 4 if ch in ':.' else 6
+    return n * s
 
 PORT = 8080
 hits = 0
@@ -1353,18 +1366,20 @@ try:
         if (ip, hits) != last:              # a still screen: draw only on change
             last = (ip, hits)
             display.clear(BG)
-            header('SERVER', 'Web server', 'online' if ip else 'no WiFi')
-            card(16, 84, W - 32, 128)
-            display.ftext(34, 98, 'OPEN IN A BROWSER', F.P12, TX2, 26)
-            if ip:
-                display.ftext(34, 122, 'http://%s:%d/' % (ip, PORT), F.SG20, ACS)
-            else:
-                display.ftext(34, 122, 'Waiting for WiFi', F.SG20, WARN)
-            display.ftext(34, 160, 'GET  /            a page', F.M12, TX2)
-            display.ftext(34, 180, 'GET  /api/info    JSON', F.M12, TX2)
-            centred(226, '%d' % hits, F.SG36, TX1)
-            centred(280, 'REQUESTS SERVED', F.P12, TX2, 26)
-            centred(H - 38, 'Back to stop the server', F.P13, TX3)
+            strip('SERVER', 'PORT %d' % PORT, 'ONLINE' if ip else 'NO WIFI', GOOD if ip else BAD)
+            label(M, 66, 'OPEN IN A BROWSER')
+            display.ftext(M, 88, 'http://%s:%d/' % (ip, PORT) if ip else 'Waiting for WiFi', F.SG24, INK)
+            rule(132)
+            label(M, 150, '01'); display.ftext(72, 144, '/', F.SG20, INK); rlabel(150, 'A PAGE')
+            rule(180)
+            label(M, 198, '02'); display.ftext(72, 192, '/api/info', F.SG20, INK); rlabel(198, 'JSON')
+            rule(228)
+            t = '%04d' % hits
+            matrix(M, 244, t, 8)
+            label(M + mwidth(t, 8) + 14, 244, 'REQUESTS')
+            label(M + mwidth(t, 8) + 14, 264, 'SERVED')
+            rule(H - 62)
+            rlabel(H - 36, 'BACK  STOP THE SERVER')
             display.flush()
         time.sleep_ms(100)
         gc.collect()
