@@ -123,6 +123,8 @@ FB = getattr(display, 'BG88', display.SG72)     # the hero number: digits, space
 FM = getattr(display, 'BG44', display.SG36)     # a second number: digits, space and : . - only
 FT = getattr(display, 'BG24', display.SG24)     # titles, names, the word on the key
 FS = getattr(display, 'BG18', display.SG18)     # a tight row, a small heading
+FL = getattr(display, 'M18', display.P18)       # labels: 18px, so they can be read on the panel
+FP = getattr(display, 'P24', display.SG24)      # a sentence
 
 def mix(a, b, t):                       # blend two colours: t = 0 is a, 256 is b
     r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8
@@ -143,23 +145,23 @@ def clamp(v, lo, hi):                   # keep a moving thing inside its field
 def dot(x, y, r, col):                  # a smooth filled circle
     display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
 
-def label(x, y, s, col=MID):            # small mono capitals. Returns the width drawn
-    return display.ftext(x, y, s, F.M12, col, 14)
+def label(x, y, s, col=MID):            # mono capitals, 18px. Returns the width drawn
+    return display.ftext(x, y, s, FL, col, 20)
 
 def rlabel(y, s, col=MID):              # the same, set against the right margin
-    display.ftext(W - M - display.fwidth(s, F.M12, 14), y, s, F.M12, col, 14)
+    display.ftext(W - M - display.fwidth(s, FL, 20), y, s, FL, col, 20)
 
 def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in from the left
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 30, name, INK)
-    if note:
-        label(x + 12, 30, '/ ' + note)
-    rlabel(30, right, col)
-    rule(56)
+    x = M + label(M, 28, name, INK)
+    if note and x + 14 + display.fwidth('/ ' + note, FL, 20) < W - M - 14 - display.fwidth(right, FL, 20):
+        label(x + 14, 28, '/ ' + note)  # the note is left out when there is no room for it
+    rlabel(28, right, col)
+    rule(62)
 
-def big(y, text, col=INK):              # the hero number, centred. y is the top of its line (117 tall)
+def big(y, text, col=INK):              # the hero number, centred. The digits run from y + 24 to y + 91
     display.ftext((W - display.fwidth(text, FB)) // 2, y, text, FB, col)
 
 def key(y, text, down, note='TAP'):     # THE action: an outlined key, 48 tall. It fills under the finger
@@ -169,18 +171,19 @@ def key(y, text, down, note='TAP'):     # THE action: an outlined key, 48 tall. 
         display.rrect_line(M, y, W - 2 * M, 48, 4, INK)
         display.rrect_line(M + 1, y + 1, W - 2 * M - 2, 46, 3, INK)
     display.ftext(M + 18, y + (48 - display.fline(FT)) // 2, text, FT, GND if down else INK)
-    display.ftext(W - M - 18 - display.fwidth(note, F.M12, 14), y + 16, note, F.M12, GND if down else MID, 14)
+    display.ftext(W - M - 18 - display.fwidth(note, FL, 20), y + 12, note, FL, GND if down else MID, 20)
 
 def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
-    label(M, H - M - 14, left)
-    rlabel(H - M - 14, right)
+    w = label(M, H - M - 20, left)
+    if M + w + 20 + display.fwidth(right, FL, 20) <= W - M:
+        rlabel(H - M - 20, right)       # left out when the left side needs the room
 
 def box(x, y, w, h, text, down=False):  # a quieter action: an outline that fills under the finger
     if down:
         display.rrect(x, y, w, h, 4, INK)
     else:
         display.rrect_line(x, y, w, h, 4, MID)
-    display.ftext(x + (w - display.fwidth(text, F.M12, 14)) // 2, y + (h - 17) // 2, text, F.M12, GND if down else INK, 14)
+    display.ftext(x + (w - display.fwidth(text, FL, 20)) // 2, y + (h - 24) // 2, text, FL, GND if down else INK, 20)
 
 def ruler(y, n, done, col=SIG):         # progress as n ticks, `done` of them lit. Every fifth is tall
     step = (W - 2 * M - 3) / max(1, n - 1)
@@ -213,13 +216,16 @@ def ruler(y, n, done, col=SIG):         # progress as n ticks, `done` of them li
 | Second number: a score, a count, a reading | `FM` (Bungee 44) — **digits, space and `: . -` only** | 59 | `INK` |
 | Title, name, row text, the word on the key | `FT` (Bungee 24), in CAPITALS | 33 | `INK`; `MID` when inactive |
 | A tight row, a small heading | `FS` (Bungee 18), in CAPITALS | 25 | `INK` |
-| Sentence, explanation | `F.P16`, sentence case | 22 | `MID`, or `INK` |
-| Label: name of the screen, unit, state, hint, index | `label()` — `F.M12`, UPPERCASE | 17 | `MID`; `INK` for the screen's name; `SIG` for a live state |
+| Sentence, explanation | `FP` (Plex Sans 24), sentence case | 32 | `MID`, or `INK` |
+| Label: name of the screen, unit, state, hint, index | `label()` — `FL` (Plex Mono 18), UPPERCASE | 24 | `MID`; `INK` for the screen's name; `SIG` for a live state |
 | An address, a code, a name the user typed | `F.SG24` or `F.SG20`: they keep small letters | 32 / 26 | `INK` |
 
 - **Bungee has capitals only.** Write every title, name and key word in CAPITALS in the code (`'DRINK WATER'`, `'PAUSE'`), so that it reads the same on a device that falls back to Space Grotesk. Anything whose small letters matter (a URL, a file path, a code) is set in `F.SG24` or `F.SG20`, never in Bungee.
 - **`FB` and `FM` hold numbers only.** A letter drawn in them is not drawn at all. Give them numbers of a fixed width with their leading zeros: `'%02d:%02d'`, `'%03d'`, `'%04.1f'`.
-- One hero per screen. `big(y, text)` centres it; `'25:00'` is about 270 wide.
+- **Nothing is smaller than 18px.** Labels are 18px and sentences 24px, because smaller text could not be read on this panel. Never use `F.M12`, `F.P16` or any of the smaller sizes for something the user has to read.
+- A label's line is 24 tall. Whatever it names starts clear of it: a number in `FM` or `FT` at the label's y + 18, a shape, a piece or a picture at the label's y + 32. Two labels one above the other are 26 apart.
+- A label takes about 13px for each character. The three parts of the strip together should stay under 28 characters, and so should the two sides of the footer; when they do not fit, `strip()` leaves the note out and `foot()` leaves the right side out.
+- One hero per screen. `big(y, text)` centres it; `'25:00'` is about 270 wide, and its digits run from y + 24 to y + 91.
 - `y` is the top of a line of text and the line is as tall as the table says (`display.fline(font)`), so the next thing starts at least that far below.
 - Labels are one or two words, in capitals. A key and what it does are written with two spaces between: `'SWIPE UP  SKIP'`, `'BACK  LEAVE'`. Rows are numbered `'01'`, `'02'`.
 
@@ -227,37 +233,37 @@ def ruler(y, n, done, col=SIG):         # progress as n ticks, `done` of them li
 
 ```
         <- M ->                              <- M ->
-y 30    NAME / NOTE                        STATE    strip(): labels, with a rule at y 56
-y 56    ----------------------------------------
+y 28    NAME / NOTE                        STATE    strip(): labels, with a rule at y 62
+y 62    ----------------------------------------
         the hero: big(), centred
         what explains it: ruler(), labels, rows
-H-126   ----------------------------------------    rule()
-H-110   [ ACTION                            TAP ]   key(): 48 tall, an outline, margin to margin
-H-46    SWIPE UP  SKIP               BACK  LEAVE    foot(): the last line, ending M above the bottom
+H-134   ----------------------------------------    rule()
+H-118   [ ACTION                            TAP ]   key(): 48 tall, an outline, margin to margin
+H-52    SWIPE UP  SKIP               BACK  LEAVE    foot(): the last line, ending M above the bottom
 ```
 
 - **Nothing is drawn nearer than `M` (32px) to any edge of the screen:** no text, no rule, no game piece, no spark. The glass curves away at the edges, and anything there looks cut off. Left things start at `M`, right things end at `W - M`, the top line is `strip()` and the bottom line is `foot()`. Only the blue ground itself reaches the edges.
 - Everything sits on the left margin or against the right one. Only the hero number is centred.
 - Zones are separated by `rule()`, with 16 or more of air on each side of it. Text never crosses a rule and nothing overlaps.
 - **The action never outweighs the hero.** The biggest and brightest thing on a screen is its number or its content, never a button. So the one action is a `key()`: a white outline 48 tall that fills only while the finger is on it. Anything else is a `box()` or a gesture named in the footer. Solid `INK` or `SIG` is for small things only: a tick, a row's `OK` mark, a game piece.
-- **Add the heights up before drawing.** Between the strip's rule (y 56) and the rule above the key (H - 126) there are about 298px. The hero number takes 117 of them, a ruler with its labels 50, a list row 62. Four rows and a hero do not both fit: set the number in `FM` on the margin beside a title, or drop the key and let a tap on a row do its job.
-- A list row is 62 tall: its number as a `label()` at the margin, its name in `FT` from x = M + 48, its state against the right margin, and a `rule()` along its bottom.
+- **Add the heights up before drawing.** Between the strip's rule (y 62) and the rule above the key (H - 134) there are about 284px. The hero's digits take 67 of them, a second number in `FM` 32, a ruler with its labels 54, a list row 62. Four rows and a hero do not both fit: set the number in `FM` on the margin beside a title, or drop the key and let a tap on a row do its job. A screen with no key ends its content at a rule at H - 76 instead, which leaves 342px: a number beside a title and four rows.
+- A list row is 62 tall: its number as a `label()` at the margin (at y + 19), its name in `FT` from x = M + 48 (at y + 15), its state against the right margin, and a `rule()` along its bottom (at y + 61).
 - Touch targets are 48 or taller and as wide as the screen allows.
-- A game has no strip: `'SCORE'` as a label at y 30 with the score in `FM` under it at y 44, lives as square cells top-right, a rule at y 108, and under it the field: `FX0, FX1 = M, W - M` and `FY0, FY1 = 116, H - M`. **A game lives inside its field.** Whatever moves is held in with `clamp()`, and whatever reaches the field's edge is removed there, before it can cross it. A shake moves the picture by 8px at most, less than the margin.
+- A game has no strip: `'SCORE'` as a label at y 28 with the score in `FM` under it at y 46, lives as square cells top-right, a rule at y 108 (nothing else goes in that band: a legend of the controls belongs in the footer), and under it the field: `FX0, FX1 = M, W - M` and `FY0, FY1 = 116, H - M`. **A game lives inside its field.** Whatever moves is held in with `clamp()`, and whatever reaches the field's edge is removed there, before it can cross it. A shake moves the picture by 8px at most, less than the margin.
 
 ### Parts
 
 | Part | Recipe |
 |---|---|
-| Row state | done: `display.rrect(W - M - 44, y + 17, 44, 28, 4, INK)` with `'OK'` on it in `GND`. Not done: the same box as `display.rrect_line(..., MID)` |
+| Row state | done: `display.rrect(W - M - 52, y + 15, 52, 32, 4, INK)` with `'OK'` on it in `GND`, as a label at (W - M - 39, y + 19). Not done: the same box as `display.rrect_line(..., MID)` |
 | Choice between two or three | `box()`es side by side; the chosen one is drawn `down` |
-| Value with its unit | the number in `FM`, then the unit as a label 12 to its right: `w = display.ftext(x, y, t, FM, INK)` then `label(x + w + 12, y + 8, 'DEG')` |
-| Number beside a title | the number in `FM` at the margin, the title in `FT` 16 to its right, a `P16` sentence under the title |
+| Value with its unit | the number in `FM`, then the unit as a label 12 to its right: `w = display.ftext(x, y, t, FM, INK)` then `label(x + w + 12, y + 12, 'DEG')` |
+| Number beside a title | the number in `FM` at the margin, the title in `FT` 16 to its right, an `FP` sentence under the title |
 | Progress | `ruler(y, n, done)` for things that can be counted (minutes, steps, items), with a label at each end. For a smooth value use 26 to 41 ticks |
-| Segments: lives, levels, steps | a row of cells: `display.rrect(x + i * 18, y, 12, 12, 2, INK if i < n else LOW)` |
+| Segments: lives, levels, steps | a row of cells: `display.rrect(x + i * 20, y, 14, 14, 3, INK if i < n else LOW)` |
 | State word | the right-hand label of `strip()`: `SIG` when live, `GOOD` or `BAD` for a result, `MID` when idle |
 | Second readings | right-aligned labels with a sign and fixed decimals: `rlabel(y, 'X %+.2f' % v)` |
-| Nothing-here state | the strip, then one `FT` line at the margin and a `P16` line in `MID` under it. No icon |
+| Nothing-here state | the strip, then one `FT` line at the margin and an `FP` line in `MID` under it. No icon |
 
 ### Motion
 
@@ -389,10 +395,10 @@ Fonts (the number is the size in px):
 | Bungee, **capitals only** | `display.BG24` `BG18` | titles, names, the word on a key: `FT` and `FS` in the kit |
 | Space Grotesk, **numbers only** | `display.SG72` (digits and `:`), `display.SG36` (digits, space and `: . + - A P M`) | what `FB` and `FM` fall back to |
 | Space Grotesk | `display.SG28` `SG24` `SG22` `SG20` `SG18` `SG12` | titles, headlines, scores |
-| IBM Plex Sans | `display.P18` `P16` `P15` `P14` `P13` `P12` `P11` `P10` | body text, labels, hints |
-| IBM Plex Mono | `display.M12` | codes, addresses |
+| IBM Plex Sans | `display.P24` `P18` `P16` `P15` `P14` `P13` `P12` `P11` `P10` | a sentence: `FP` in the kit is `P24`. The sizes under 18 are too small to read on this panel |
+| IBM Plex Mono | `display.M18` `M12` | labels: `FL` in the kit is `M18` |
 
-- **The Bungee fonts are newer than some devices.** Never name `display.BG88` and the others directly: use the kit's `FB`, `FM`, `FT` and `FS`, which fall back to Space Grotesk on a device that does not have Bungee yet.
+- **The Bungee fonts, `M18` and `P24` are newer than some devices.** Never name them directly: use the kit's `FB`, `FM`, `FT`, `FS`, `FL` and `FP`, which fall back to fonts every device has.
 - **The numbers-only fonts do not contain letters.** A character a font does not have is skipped there, so a word in `FB`, `FM`, `SG72` or `SG36` draws nothing.
 - The other fonts draw ASCII 32-126 and `· – — … ° ‘ ’ “ ” ×`; anything else comes out as `?`. Write the middle dot as `'\xb7'` and the degree sign as `'\xb0'`.
 
@@ -933,12 +939,12 @@ def how_to(down):
     display.clear(GND)
     strip('BLOCKS', 'HOW TO PLAY', 'READY')
     for i in range(len(HOW)):
-        y = 84 + i * 44
+        y = 88 + i * 48
         label(M, y, HOW[i][0], INK)
         rlabel(y, HOW[i][1], SIG)
-        rule(y + 28)
-    rule(H - 126)
-    key(H - 110, 'START', down)
+        rule(y + 34)
+    rule(H - 134)
+    key(H - 118, 'START', down)
     foot('')
     display.flush()
 ```
@@ -1044,7 +1050,8 @@ COLS, ROWS = 10, 20
 CELL = min((W - 2 * M - 120) // COLS, (H - 2 * M) // ROWS)   # 120px at the left is kept for the score
 GX = W - M - COLS * CELL                                  # against the right margin
 GY = M + (H - 2 * M - ROWS * CELL) // 2
-# the HUD is a column at the left margin: label(M, 30, 'SCORE', INK), the score in FM under it, NEXT under that
+# the HUD is a column at the left margin: label(M, 28, 'SCORE', INK), the score in FM under it at y 46, NEXT under that with its piece drawn from the label's y + 32
+# rule() runs from margin to margin and would cross the grid: in the column, draw display.rect_filled(M, y, GX - 16 - M, 1, LOW)
 ```
 
 Either way:
@@ -1082,6 +1089,7 @@ Layout rules:
 | A black background, a card, a gradient, a glow, a pill button, a second accent | Not this look: white on the blue ground, ONE accent colour, rules instead of boxes |
 | A word drawn in `FB` or `FM` | Those two hold numbers only, so nothing is drawn. Words go in `FT` or `FS` |
 | A title in small letters, or a URL in Bungee | Bungee is capitals only: write titles in CAPITALS, and set addresses and codes in `F.SG24` |
+| Text in `F.M12`, `F.P16` or anything smaller | Too small to read on the panel: labels are `label()` (18px), sentences are `FP` (24px) |
 | A big solid button that outshines the number | The action is `key()`: an outline, filled only while pressed |
 | Something drawn at the very edge, or leaving the screen | Nothing nearer than `M` to an edge; `clamp()` what moves, remove it at the field's edge |
 | Deleting a colour or font line from the kit | The helpers use them as defaults — keep all of them, delete only unused `def`s |
@@ -1141,29 +1149,32 @@ FB = getattr(display, 'BG88', display.SG72)     # the hero number: digits, space
 FM = getattr(display, 'BG44', display.SG36)     # a second number: digits, space and : . - only
 FT = getattr(display, 'BG24', display.SG24)     # titles, names, the word on the key
 FS = getattr(display, 'BG18', display.SG18)     # a tight row, a small heading
+FL = getattr(display, 'M18', display.P18)       # labels: 18px, so they can be read on the panel
+FP = getattr(display, 'P24', display.SG24)      # a sentence
 
-def label(x, y, s, col=MID):            # small mono capitals. Returns the width drawn
-    return display.ftext(x, y, s, F.M12, col, 14)
+def label(x, y, s, col=MID):            # mono capitals, 18px. Returns the width drawn
+    return display.ftext(x, y, s, FL, col, 20)
 
 def rlabel(y, s, col=MID):              # the same, set against the right margin
-    display.ftext(W - M - display.fwidth(s, F.M12, 14), y, s, F.M12, col, 14)
+    display.ftext(W - M - display.fwidth(s, FL, 20), y, s, FL, col, 20)
 
 def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in from the left
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 30, name, INK)
-    if note:
-        label(x + 12, 30, '/ ' + note)
-    rlabel(30, right, col)
-    rule(56)
+    x = M + label(M, 28, name, INK)
+    if note and x + 14 + display.fwidth('/ ' + note, FL, 20) < W - M - 14 - display.fwidth(right, FL, 20):
+        label(x + 14, 28, '/ ' + note)  # the note is left out when there is no room for it
+    rlabel(28, right, col)
+    rule(62)
 
-def big(y, text, col=INK):              # the hero number, centred. y is the top of its line (117 tall)
+def big(y, text, col=INK):              # the hero number, centred. The digits run from y + 24 to y + 91
     display.ftext((W - display.fwidth(text, FB)) // 2, y, text, FB, col)
 
 def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
-    label(M, H - M - 14, left)
-    rlabel(H - M - 14, right)
+    w = label(M, H - M - 20, left)
+    if M + w + 20 + display.fwidth(right, FL, 20) <= W - M:
+        rlabel(H - M - 20, right)       # left out when the left side needs the room
 
 count = 0
 shown = -1
@@ -1177,8 +1188,8 @@ while True:
         shown = count
         display.clear(GND)
         strip('COUNTER', 'TAPS', 'READY')
-        big(140, '%02d' % count)
-        rule(H - 70)
+        big(136, '%02d' % count)
+        rule(H - 76)
         foot('TAP  COUNT')
         display.flush()
     time.sleep_ms(33)
@@ -1211,6 +1222,8 @@ FB = getattr(display, 'BG88', display.SG72)     # the hero number: digits, space
 FM = getattr(display, 'BG44', display.SG36)     # a second number: digits, space and : . - only
 FT = getattr(display, 'BG24', display.SG24)     # titles, names, the word on the key
 FS = getattr(display, 'BG18', display.SG18)     # a tight row, a small heading
+FL = getattr(display, 'M18', display.P18)       # labels: 18px, so they can be read on the panel
+FP = getattr(display, 'P24', display.SG24)      # a sentence
 
 def mix(a, b, t):                       # blend two colours: t = 0 is a, 256 is b
     r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8
@@ -1225,23 +1238,23 @@ def ease(t):                            # 0..1 in, 0..1 out: quick start, soft l
 def hit(p, x, y, w, h):                 # is the finger on this box (with 8px of grace)?
     return p and x - 8 <= p[0] < x + w + 8 and y - 8 <= p[1] < y + h + 8
 
-def label(x, y, s, col=MID):            # small mono capitals. Returns the width drawn
-    return display.ftext(x, y, s, F.M12, col, 14)
+def label(x, y, s, col=MID):            # mono capitals, 18px. Returns the width drawn
+    return display.ftext(x, y, s, FL, col, 20)
 
 def rlabel(y, s, col=MID):              # the same, set against the right margin
-    display.ftext(W - M - display.fwidth(s, F.M12, 14), y, s, F.M12, col, 14)
+    display.ftext(W - M - display.fwidth(s, FL, 20), y, s, FL, col, 20)
 
 def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in from the left
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 30, name, INK)
-    if note:
-        label(x + 12, 30, '/ ' + note)
-    rlabel(30, right, col)
-    rule(56)
+    x = M + label(M, 28, name, INK)
+    if note and x + 14 + display.fwidth('/ ' + note, FL, 20) < W - M - 14 - display.fwidth(right, FL, 20):
+        label(x + 14, 28, '/ ' + note)  # the note is left out when there is no room for it
+    rlabel(28, right, col)
+    rule(62)
 
-def big(y, text, col=INK):              # the hero number, centred. y is the top of its line (117 tall)
+def big(y, text, col=INK):              # the hero number, centred. The digits run from y + 24 to y + 91
     display.ftext((W - display.fwidth(text, FB)) // 2, y, text, FB, col)
 
 def key(y, text, down, note='TAP'):     # THE action: an outlined key, 48 tall. It fills under the finger
@@ -1251,11 +1264,12 @@ def key(y, text, down, note='TAP'):     # THE action: an outlined key, 48 tall. 
         display.rrect_line(M, y, W - 2 * M, 48, 4, INK)
         display.rrect_line(M + 1, y + 1, W - 2 * M - 2, 46, 3, INK)
     display.ftext(M + 18, y + (48 - display.fline(FT)) // 2, text, FT, GND if down else INK)
-    display.ftext(W - M - 18 - display.fwidth(note, F.M12, 14), y + 16, note, F.M12, GND if down else MID, 14)
+    display.ftext(W - M - 18 - display.fwidth(note, FL, 20), y + 12, note, FL, GND if down else MID, 20)
 
 def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
-    label(M, H - M - 14, left)
-    rlabel(H - M - 14, right)
+    w = label(M, H - M - 20, left)
+    if M + w + 20 + display.fwidth(right, FL, 20) <= W - M:
+        rlabel(H - M - 20, right)       # left out when the left side needs the room
 
 def ruler(y, n, done, col=SIG):         # progress as n ticks, `done` of them lit. Every fifth is tall
     step = (W - 2 * M - 3) / max(1, n - 1)
@@ -1265,7 +1279,7 @@ def ruler(y, n, done, col=SIG):         # progress as n ticks, `done` of them li
 
 FOCUS = 25 * 60
 REST = 5 * 60
-KY = H - 110                    # the key
+KY = H - 118                    # the key
 
 resting = False
 total = FOCUS
@@ -1293,12 +1307,12 @@ def draw(down, k):
     display.clear(GND)
     strip('BREAK' if resting else 'FOCUS', 'ROUND %02d' % (rounds + 1),
           'RUNNING' if running else 'PAUSED', col if running else MID)
-    big(84, '%02d:%02d' % (left // 60, left % 60), mix(LOW, INK, int(k * 256)))   # the number warms up
+    big(76, '%02d:%02d' % (left // 60, left % 60), mix(LOW, INK, int(k * 256)))   # the number warms up
     mins = total // 60
-    ruler(232, mins + 1, int(((total - left + 59) // 60) * k), col)                # one tick a minute
-    label(M, 264, '00')
-    rlabel(264, '%02d MIN' % mins)
-    rule(H - 126, k)                                                               # the rule draws itself in
+    ruler(220, mins + 1, int(((total - left + 59) // 60) * k), col)                # one tick a minute
+    label(M, 250, '00')
+    rlabel(250, '%02d MIN' % mins)
+    rule(H - 134, k)                                                               # the rule draws itself in
     key(KY, 'PAUSE' if running else 'START', down)
     foot('SWIPE UP  SKIP')
     display.flush()
@@ -1364,6 +1378,8 @@ FB = getattr(display, 'BG88', display.SG72)     # the hero number: digits, space
 FM = getattr(display, 'BG44', display.SG36)     # a second number: digits, space and : . - only
 FT = getattr(display, 'BG24', display.SG24)     # titles, names, the word on the key
 FS = getattr(display, 'BG18', display.SG18)     # a tight row, a small heading
+FL = getattr(display, 'M18', display.P18)       # labels: 18px, so they can be read on the panel
+FP = getattr(display, 'P24', display.SG24)      # a sentence
 
 def mix(a, b, t):                       # blend two colours: t = 0 is a, 256 is b
     r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8
@@ -1374,23 +1390,23 @@ def mix(a, b, t):                       # blend two colours: t = 0 is a, 256 is 
 def clamp(v, lo, hi):                   # keep a moving thing inside its field
     return max(lo, min(hi, v))
 
-def label(x, y, s, col=MID):            # small mono capitals. Returns the width drawn
-    return display.ftext(x, y, s, F.M12, col, 14)
+def label(x, y, s, col=MID):            # mono capitals, 18px. Returns the width drawn
+    return display.ftext(x, y, s, FL, col, 20)
 
 def rlabel(y, s, col=MID):              # the same, set against the right margin
-    display.ftext(W - M - display.fwidth(s, F.M12, 14), y, s, F.M12, col, 14)
+    display.ftext(W - M - display.fwidth(s, FL, 20), y, s, FL, col, 20)
 
 def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in from the left
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 30, name, INK)
-    if note:
-        label(x + 12, 30, '/ ' + note)
-    rlabel(30, right, col)
-    rule(56)
+    x = M + label(M, 28, name, INK)
+    if note and x + 14 + display.fwidth('/ ' + note, FL, 20) < W - M - 14 - display.fwidth(right, FL, 20):
+        label(x + 14, 28, '/ ' + note)  # the note is left out when there is no room for it
+    rlabel(28, right, col)
+    rule(62)
 
-def big(y, text, col=INK):              # the hero number, centred. y is the top of its line (117 tall)
+def big(y, text, col=INK):              # the hero number, centred. The digits run from y + 24 to y + 91
     display.ftext((W - display.fwidth(text, FB)) // 2, y, text, FB, col)
 
 def key(y, text, down, note='TAP'):     # THE action: an outlined key, 48 tall. It fills under the finger
@@ -1400,11 +1416,12 @@ def key(y, text, down, note='TAP'):     # THE action: an outlined key, 48 tall. 
         display.rrect_line(M, y, W - 2 * M, 48, 4, INK)
         display.rrect_line(M + 1, y + 1, W - 2 * M - 2, 46, 3, INK)
     display.ftext(M + 18, y + (48 - display.fline(FT)) // 2, text, FT, GND if down else INK)
-    display.ftext(W - M - 18 - display.fwidth(note, F.M12, 14), y + 16, note, F.M12, GND if down else MID, 14)
+    display.ftext(W - M - 18 - display.fwidth(note, FL, 20), y + 12, note, FL, GND if down else MID, 20)
 
 def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
-    label(M, H - M - 14, left)
-    rlabel(H - M - 14, right)
+    w = label(M, H - M - 20, left)
+    if M + w + 20 + display.fwidth(right, FL, 20) <= W - M:
+        rlabel(H - M - 20, right)       # left out when the left side needs the room
 
 _seed = time.ticks_us()
 def rand(n):
@@ -1443,9 +1460,9 @@ while True:
     if not alive:
         display.clear(GND)
         strip('GAME OVER', '', 'BEST %03d' % best)
-        big(108, '%03d' % score)
-        rule(H - 126)
-        key(H - 110, 'AGAIN', bool(p))
+        big(100, '%03d' % score)
+        rule(H - 134)
+        key(H - 118, 'AGAIN', bool(p))
         foot('')
         display.flush()
         if g == 'press':
@@ -1482,10 +1499,10 @@ while True:
 
     # --- draw: everything is offset by (ox, oy) ---
     display.clear(GND)
-    label(M + ox, 30 + oy, 'SCORE', INK)
-    display.ftext(M + ox, 44 + oy, '%03d' % score, FM, INK)
+    label(M + ox, 28 + oy, 'SCORE', INK)
+    display.ftext(M + ox, 46 + oy, '%03d' % score, FM, INK)
     for i in range(3):
-        display.rrect(W - M - 12 - i * 18 + ox, 30 + oy, 12, 12, 2, INK if i < lives else LOW)
+        display.rrect(W - M - 14 - i * 20 + ox, 32 + oy, 14, 14, 3, INK if i < lives else LOW)
     display.rect_filled(M + ox, 108 + oy, W - 2 * M, 1, LOW)
     for d in drops:
         x = int(d[0]) + ox
@@ -1534,6 +1551,8 @@ FB = getattr(display, 'BG88', display.SG72)     # the hero number: digits, space
 FM = getattr(display, 'BG44', display.SG36)     # a second number: digits, space and : . - only
 FT = getattr(display, 'BG24', display.SG24)     # titles, names, the word on the key
 FS = getattr(display, 'BG18', display.SG18)     # a tight row, a small heading
+FL = getattr(display, 'M18', display.P18)       # labels: 18px, so they can be read on the panel
+FP = getattr(display, 'P24', display.SG24)      # a sentence
 
 def clamp(v, lo, hi):                   # keep a moving thing inside its field
     return max(lo, min(hi, v))
@@ -1541,25 +1560,26 @@ def clamp(v, lo, hi):                   # keep a moving thing inside its field
 def dot(x, y, r, col):                  # a smooth filled circle
     display.rrect(x - r, y - r, 2 * r, 2 * r, r, col)
 
-def label(x, y, s, col=MID):            # small mono capitals. Returns the width drawn
-    return display.ftext(x, y, s, F.M12, col, 14)
+def label(x, y, s, col=MID):            # mono capitals, 18px. Returns the width drawn
+    return display.ftext(x, y, s, FL, col, 20)
 
 def rlabel(y, s, col=MID):              # the same, set against the right margin
-    display.ftext(W - M - display.fwidth(s, F.M12, 14), y, s, F.M12, col, 14)
+    display.ftext(W - M - display.fwidth(s, FL, 20), y, s, FL, col, 20)
 
 def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in from the left
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 30, name, INK)
-    if note:
-        label(x + 12, 30, '/ ' + note)
-    rlabel(30, right, col)
-    rule(56)
+    x = M + label(M, 28, name, INK)
+    if note and x + 14 + display.fwidth('/ ' + note, FL, 20) < W - M - 14 - display.fwidth(right, FL, 20):
+        label(x + 14, 28, '/ ' + note)  # the note is left out when there is no room for it
+    rlabel(28, right, col)
+    rule(62)
 
 def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
-    label(M, H - M - 14, left)
-    rlabel(H - M - 14, right)
+    w = label(M, H - M - 20, left)
+    if M + w + 20 + display.fwidth(right, FL, 20) <= W - M:
+        rlabel(H - M - 20, right)       # left out when the left side needs the room
 
 CX, CY, R = W // 2, 200, 120
 sx = sy = 0.0
@@ -1587,12 +1607,12 @@ while True:
     dot(CX, CY, 24, MID)                                    # the target ring
     dot(CX, CY, 22, GND)
     dot(bx, by, 16, GOOD if flat else SIG)
-    rule(H - 134)
+    rule(H - 142)
     t = '%04.1f' % min(99.9, deg)
-    w = display.ftext(M, H - 126, t, FM, INK)
-    label(M + w + 12, H - 118, 'DEG')
-    rlabel(H - 118, 'X %+.2f' % sx)
-    rlabel(H - 96, 'Y %+.2f' % sy)
+    w = display.ftext(M, H - 136, t, FM, INK)
+    label(M + w + 12, H - 124, 'DEG')
+    rlabel(H - 128, 'X %+.2f' % sx)
+    rlabel(H - 102, 'Y %+.2f' % sy)
     foot('')
     display.flush()
 
@@ -1627,25 +1647,27 @@ FB = getattr(display, 'BG88', display.SG72)     # the hero number: digits, space
 FM = getattr(display, 'BG44', display.SG36)     # a second number: digits, space and : . - only
 FT = getattr(display, 'BG24', display.SG24)     # titles, names, the word on the key
 FS = getattr(display, 'BG18', display.SG18)     # a tight row, a small heading
+FL = getattr(display, 'M18', display.P18)       # labels: 18px, so they can be read on the panel
+FP = getattr(display, 'P24', display.SG24)      # a sentence
 
 def hit(p, x, y, w, h):                 # is the finger on this box (with 8px of grace)?
     return p and x - 8 <= p[0] < x + w + 8 and y - 8 <= p[1] < y + h + 8
 
-def label(x, y, s, col=MID):            # small mono capitals. Returns the width drawn
-    return display.ftext(x, y, s, F.M12, col, 14)
+def label(x, y, s, col=MID):            # mono capitals, 18px. Returns the width drawn
+    return display.ftext(x, y, s, FL, col, 20)
 
 def rlabel(y, s, col=MID):              # the same, set against the right margin
-    display.ftext(W - M - display.fwidth(s, F.M12, 14), y, s, F.M12, col, 14)
+    display.ftext(W - M - display.fwidth(s, FL, 20), y, s, FL, col, 20)
 
 def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in from the left
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 30, name, INK)
-    if note:
-        label(x + 12, 30, '/ ' + note)
-    rlabel(30, right, col)
-    rule(56)
+    x = M + label(M, 28, name, INK)
+    if note and x + 14 + display.fwidth('/ ' + note, FL, 20) < W - M - 14 - display.fwidth(right, FL, 20):
+        label(x + 14, 28, '/ ' + note)  # the note is left out when there is no room for it
+    rlabel(28, right, col)
+    rule(62)
 
 def key(y, text, down, note='TAP'):     # THE action: an outlined key, 48 tall. It fills under the finger
     if down:
@@ -1654,15 +1676,16 @@ def key(y, text, down, note='TAP'):     # THE action: an outlined key, 48 tall. 
         display.rrect_line(M, y, W - 2 * M, 48, 4, INK)
         display.rrect_line(M + 1, y + 1, W - 2 * M - 2, 46, 3, INK)
     display.ftext(M + 18, y + (48 - display.fline(FT)) // 2, text, FT, GND if down else INK)
-    display.ftext(W - M - 18 - display.fwidth(note, F.M12, 14), y + 16, note, F.M12, GND if down else MID, 14)
+    display.ftext(W - M - 18 - display.fwidth(note, FL, 20), y + 12, note, FL, GND if down else MID, 20)
 
 def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
-    label(M, H - M - 14, left)
-    rlabel(H - M - 14, right)
+    w = label(M, H - M - 20, left)
+    if M + w + 20 + display.fwidth(right, FL, 20) <= W - M:
+        rlabel(H - M - 20, right)       # left out when the left side needs the room
 
-BX, BY = M, 72                      # the picture
-BW, BH = W - 2 * M, H - 126 - 16 - 72
-KY = H - 110
+BX, BY = M, 78                      # the picture
+BW, BH = W - 2 * M, H - 134 - 16 - 78
+KY = H - 118
 
 live = False
 misses = 0
@@ -1703,13 +1726,13 @@ while True:
             if misses >= 3:             # pulled out, most likely
                 camera.stop()
                 live = False
-        rule(H - 126)
+        rule(H - 134)
         key(KY, 'SHOOT', down)
     else:
         display.rrect_line(BX, BY, BW, BH, 4, LOW)
         display.ftext(M + 20, BY + 24, 'NO CAMERA', FT, INK)
-        display.ftext(M + 20, BY + 62, camera.status(), F.P16, MID)
-        rule(H - 126)
+        display.ftext(M + 20, BY + 62, camera.status(), FP, MID)
+        rule(H - 134)
     foot(note)
     display.flush()
 
@@ -1744,26 +1767,29 @@ FB = getattr(display, 'BG88', display.SG72)     # the hero number: digits, space
 FM = getattr(display, 'BG44', display.SG36)     # a second number: digits, space and : . - only
 FT = getattr(display, 'BG24', display.SG24)     # titles, names, the word on the key
 FS = getattr(display, 'BG18', display.SG18)     # a tight row, a small heading
+FL = getattr(display, 'M18', display.P18)       # labels: 18px, so they can be read on the panel
+FP = getattr(display, 'P24', display.SG24)      # a sentence
 
-def label(x, y, s, col=MID):            # small mono capitals. Returns the width drawn
-    return display.ftext(x, y, s, F.M12, col, 14)
+def label(x, y, s, col=MID):            # mono capitals, 18px. Returns the width drawn
+    return display.ftext(x, y, s, FL, col, 20)
 
 def rlabel(y, s, col=MID):              # the same, set against the right margin
-    display.ftext(W - M - display.fwidth(s, F.M12, 14), y, s, F.M12, col, 14)
+    display.ftext(W - M - display.fwidth(s, FL, 20), y, s, FL, col, 20)
 
 def rule(y, k=1.0):                     # a hairline across. k 0..1 draws it in from the left
     display.rect_filled(M, y, int((W - 2 * M) * k), 1, LOW)
 
 def strip(name, note, right, col=MID):  # the top of every screen
-    x = M + label(M, 30, name, INK)
-    if note:
-        label(x + 12, 30, '/ ' + note)
-    rlabel(30, right, col)
-    rule(56)
+    x = M + label(M, 28, name, INK)
+    if note and x + 14 + display.fwidth('/ ' + note, FL, 20) < W - M - 14 - display.fwidth(right, FL, 20):
+        label(x + 14, 28, '/ ' + note)  # the note is left out when there is no room for it
+    rlabel(28, right, col)
+    rule(62)
 
 def foot(left, right='BACK  LEAVE'):    # the bottom line of every screen
-    label(M, H - M - 14, left)
-    rlabel(H - M - 14, right)
+    w = label(M, H - M - 20, left)
+    if M + w + 20 + display.fwidth(right, FL, 20) <= W - M:
+        rlabel(H - M - 20, right)       # left out when the left side needs the room
 
 PORT = 8080
 hits = 0
@@ -1793,20 +1819,20 @@ try:
             last = (ip, hits)
             display.clear(GND)
             strip('SERVER', 'PORT %d' % PORT, 'ONLINE' if ip else 'NO WIFI', GOOD if ip else BAD)
-            label(M, 74, 'OPEN IN A BROWSER')
+            label(M, 76, 'OPEN IN A BROWSER')
             if ip:                          # an address keeps its small letters: not Bungee
-                display.ftext(M, 96, 'http://%s:%d/' % (ip, PORT), F.SG24, INK)
+                display.ftext(M, 104, 'http://%s:%d/' % (ip, PORT), F.SG24, INK)
             else:
-                display.ftext(M, 96, 'WAITING FOR WIFI', FT, INK)
-            rule(144)
-            label(M, 164, '01'); display.ftext(M + 48, 158, '/', F.SG20, INK); rlabel(164, 'A PAGE')
-            rule(198)
-            label(M, 218, '02'); display.ftext(M + 48, 212, '/api/info', F.SG20, INK); rlabel(218, 'JSON')
-            rule(252)
+                display.ftext(M, 104, 'WAITING FOR WIFI', FT, INK)
+            rule(148)
+            label(M, 166, '01'); display.ftext(M + 48, 164, '/', F.SG20, INK); rlabel(166, 'A PAGE')
+            rule(204)
+            label(M, 222, '02'); display.ftext(M + 48, 220, '/api/info', F.SG20, INK); rlabel(222, 'JSON')
+            rule(260)
             w = display.ftext(M, 270, '%04d' % hits, FM, INK)
             label(M + w + 14, 278, 'REQUESTS')
-            label(M + w + 14, 298, 'SERVED')
-            rule(H - 70)
+            label(M + w + 14, 302, 'SERVED')
+            rule(H - 76)
             foot('', 'BACK  STOP THE SERVER')
             display.flush()
         time.sleep_ms(100)
